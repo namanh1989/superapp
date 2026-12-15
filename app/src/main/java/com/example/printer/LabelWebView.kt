@@ -1,0 +1,157 @@
+package com.example.printer
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.net.Uri
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.viewinterop.AndroidView
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LabelWebView(
+    initialUrl: String,
+    bridge: WebPrintBridge,
+    modifier: Modifier = Modifier,
+    onWebViewCreated: (WebView) -> Unit,
+    onUrlChanged: (String) -> Unit,
+    onTitleChanged: (String) -> Unit,
+    onProgressChanged: (Int) -> Unit,
+    onLoadingChanged: (Boolean) -> Unit,
+    onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit,
+    onError: (String?) -> Unit,
+    onDataImageDownload: (Bitmap) -> Unit,
+    onFileChooserRequested: (ValueCallback<Array<Uri>>) -> Unit
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            WebView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(android.graphics.Color.WHITE)
+
+                val webView = this
+                CookieManager.getInstance().apply {
+                    setAcceptCookie(true)
+                    setAcceptThirdPartyCookies(webView, true)
+                }
+
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    databaseEnabled = true
+                    allowFileAccess = true
+                    allowContentAccess = true
+                    loadWithOverviewMode = true
+                    useWideViewPort = true
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    mediaPlaybackRequiresUserGesture = false
+                }
+
+                addJavascriptInterface(bridge, "AndroidPrinter")
+
+                webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                        onError(null)
+                        onLoadingChanged(true)
+                        if (url != null) onUrlChanged(url)
+                        onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        onLoadingChanged(false)
+                        if (url != null) onUrlChanged(url)
+                        onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                        view.evaluateJavascript(WebPrintBridge.INJECT_SCRIPT, null)
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError
+                    ) {
+                        if (request.isForMainFrame) {
+                            onLoadingChanged(false)
+                            onError("Không tải được trang (${error.description})")
+                        }
+                    }
+                }
+
+                webChromeClient = object : WebChromeClient() {
+                    override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                        onProgressChanged(newProgress)
+                    }
+
+                    override fun onReceivedTitle(view: WebView?, title: String?) {
+                        if (!title.isNullOrBlank()) onTitleChanged(title)
+                    }
+
+                    override fun onShowFileChooser(
+                        webView: WebView?,
+                        filePathCallback: ValueCallback<Array<Uri>>,
+                        fileChooserParams: FileChooserParams?
+                    ): Boolean {
+                        onFileChooserRequested(filePathCallback)
+                        return true
+                    }
+                }
+
+                setDownloadListener(DownloadListener { url, _, _, mimeType, _ ->
+                    if (url.startsWith("data:image/")) {
+                        val base64 = url.substringAfter("base64,", "")
+                        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
+                        val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                        if (bmp != null) {
+                            onDataImageDownload(bmp)
+                        }
+                    } else if (mimeType?.startsWith("image/") == true) {
+                        // Fetch via JS fetch->base64 if needed
+                        evaluateJavascript(
+                            """
+                            fetch('$url').then(r=>r.blob()).then(b=>{
+                              var rd=new FileReader();
+                              rd.onloadend=function(){ if(window.AndroidPrinter) window.AndroidPrinter.printBase64Image(rd.result); };
+                              rd.readAsDataURL(b);
+                            });
+                            """.trimIndent(),
+                            null
+                        )
+                    }
+                })
+
+                onWebViewCreated(this)
+                loadUrl(initialUrl)
+            }
+        }
+    )
+}
+
+fun captureWebViewVisibleBitmap(webView: WebView): Bitmap? {
+    val w = webView.width
+    val h = webView.height
+    if (w <= 0 || h <= 0) return null
+    val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    canvas.translate(-webView.scrollX.toFloat(), -webView.scrollY.toFloat())
+    webView.draw(canvas)
+    return bitmap
+}

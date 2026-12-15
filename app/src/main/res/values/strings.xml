@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">In Nhãn USB</string>
+    <string name="default_web_url">https://superapp-ten-iota.vercel.app/</string>
+    <string name="action_print_label">In Nhãn</string>
+    <string name="action_connect_printer">Kết nối USB</string>
+    <string name="action_settings">Cài đặt</string>
+    <string name="action_reload">Tải lại</string>
+    <string name="action_home">Trang chủ</string>
+    <string name="action_back">Quay lại</string>
+    <string name="printer_disconnected">Chưa kết nối Xprinter</string>
+    <string name="printer_permission_needed">Chạm để cấp quyền USB</string>
+</resources>

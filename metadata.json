@@ -1,0 +1,6 @@
+{
+  "name": "In Nhãn USB",
+  "description": "Ứng dụng mở web và in nhãn trực tiếp qua cáp USB tới máy in nhiệt Xprinter (TSPL & ESC/POS) với hỗ trợ WebUSB bridge.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
