@@ -31,4 +31,18 @@ class GitHubUpdateCheckerTest {
         assertFalse(GitHubUpdateChecker.isNewerVersion("v1.0.0", "1.0"))
         assertFalse(GitHubUpdateChecker.isNewerVersion("v0.9.5", "1.0"))
     }
+
+    @Test
+    fun `resolveUpdateSource distinguishes GitHub repos and direct JSON URLs`() {
+        val gh = GitHubUpdateChecker.resolveUpdateSource("namanh/in-nhan-usb")
+        assertTrue(gh is GitHubUpdateChecker.UpdateSource.GitHubRepo)
+        assertEquals("namanh/in-nhan-usb", (gh as GitHubUpdateChecker.UpdateSource.GitHubRepo).slug)
+
+        val json = GitHubUpdateChecker.resolveUpdateSource("https://superapp-ten-iota.vercel.app/version.json")
+        assertTrue(json is GitHubUpdateChecker.UpdateSource.DirectJsonUrl)
+        assertEquals(
+            "https://superapp-ten-iota.vercel.app/version.json",
+            (json as GitHubUpdateChecker.UpdateSource.DirectJsonUrl).url
+        )
+    }
 }

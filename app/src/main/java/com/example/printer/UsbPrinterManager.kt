@@ -193,15 +193,18 @@ class UsbPrinterManager(private val context: Context) {
                 val manager = usbManager
                     ?: return@withLock Result.failure(IllegalStateException("Thiết bị không hỗ trợ USB Host."))
 
-                refreshDevices()
-                val deviceId = targetDeviceId ?: _selectedDeviceId.value
-                    ?: return@withLock Result.failure(IllegalStateException("Chưa phát hiện máy in Xprinter qua cổng USB."))
+                val deviceId = targetDeviceId ?: _selectedDeviceId.value ?: run {
+                    refreshDevices()
+                    _selectedDeviceId.value
+                } ?: return@withLock Result.failure(
+                    IllegalStateException("Chưa phát hiện máy in Xprinter qua cổng USB.")
+                )
 
                 val device = findRawDevice(deviceId)
                     ?: return@withLock Result.failure(IllegalStateException("Không tìm thấy máy in USB đã chọn."))
 
                 if (!manager.hasPermission(device)) {
-                    return@withLock Result.failure(SecurityException("Chưa có quyền USB. Vui lòng bấm Kết nối USB để cấp quyền."))
+                    return@withLock Result.failure(SecurityException("Chưa có quyền USB. Vui lòng cấp quyền trong Cài đặt."))
                 }
 
                 val pair = findBestPrinterInterface(device)
@@ -213,7 +216,7 @@ class UsbPrinterManager(private val context: Context) {
 
                 try {
                     if (!connection.claimInterface(usbInterface, true)) {
-                        return@withLock Result.failure(IllegalStateException("Không thể chiếm quyền giao diện USB (claimInterface)."))
+                        return@withLock Result.failure(IllegalStateException("Không thể chiếm quyền giao diện USB."))
                     }
                     val totalSent = writeChunked(connection, outEndpoint, bytes)
                     _lastLog.value = "Đã gửi $totalSent bytes tới ${device.productName ?: "Xprinter"}"
@@ -333,12 +336,7 @@ class UsbPrinterManager(private val context: Context) {
         var offset = 0
         while (offset < data.size) {
             val len = min(chunkSize, data.size - offset)
-            val slice = if (offset == 0 && len == data.size) {
-                data
-            } else {
-                data.copyOfRange(offset, offset + len)
-            }
-            val transferred = connection.bulkTransfer(endpoint, slice, len, 6000)
+            val transferred = connection.bulkTransfer(endpoint, data, offset, len, 6000)
             if (transferred < 0) {
                 throw IllegalStateException("bulkTransfer thất bại tại byte $offset/${data.size} (code=$transferred)")
             }

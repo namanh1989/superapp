@@ -2,11 +2,7 @@ package com.example.printer
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
-import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.WebView
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -24,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 data class WebBrowserUiState(
     val currentUrl: String = PrinterSettings.DEFAULT_WEB_URL,
-    val pageTitle: String = "SuperApp Label",
+    val pageTitle: String = "SuperApp",
     val progress: Int = 0,
     val isLoading: Boolean = true,
     val canGoBack: Boolean = false,
@@ -38,8 +34,7 @@ data class PrintPreviewUiState(
     val monochromePreview: Bitmap? = null,
     val isPreparingPreview: Boolean = false,
     val isPrinting: Boolean = false,
-    val copies: Int = 1,
-    val sourceLabel: String = "Trang Web"
+    val copies: Int = 1
 )
 
 data class UpdateUiState(
@@ -53,6 +48,7 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
 
     private val settingsRepo = PrinterSettingsRepository(application.applicationContext)
     val usbPrinterManager = UsbPrinterManager(application.applicationContext)
+    val bluetoothPrinterManager = BluetoothPrinterManager(application.applicationContext)
 
     val settings: StateFlow<PrinterSettings> = settingsRepo.settings.stateIn(
         scope = viewModelScope,
@@ -61,8 +57,16 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
     )
 
     val usbDevices: StateFlow<List<UsbPrinterDeviceInfo>> = usbPrinterManager.devices
-    val selectedDeviceId: StateFlow<Int?> = usbPrinterManager.selectedDeviceId
+    val selectedUsbDeviceId: StateFlow<Int?> = usbPrinterManager.selectedDeviceId
     val usbLog: StateFlow<String> = usbPrinterManager.lastLog
+
+    val bluetoothDevices: StateFlow<List<BluetoothPrinterDeviceInfo>> = bluetoothPrinterManager.devices
+    val isScanningBluetooth: StateFlow<Boolean> = bluetoothPrinterManager.isScanning
+    val bluetoothLog: StateFlow<String> = bluetoothPrinterManager.lastLog
+    val activeBluetoothAddress: StateFlow<String?> = bluetoothPrinterManager.activeConnectedAddress
+
+    private val _isConnectingBluetooth = MutableStateFlow(false)
+    val isConnectingBluetooth: StateFlow<Boolean> = _isConnectingBluetooth.asStateFlow()
 
     private val _webState = MutableStateFlow(WebBrowserUiState())
     val webState: StateFlow<WebBrowserUiState> = _webState.asStateFlow()
@@ -79,17 +83,22 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
     private var webViewRef: WebView? = null
 
     val bridge = WebPrintBridge(
+        context = application.applicationContext,
         usbPrinterManager = usbPrinterManager,
         settingsProvider = { settings.value },
         scope = viewModelScope,
         webViewProvider = { webViewRef },
-        onRequestPrintCurrentPage = { captureCurrentWebPageAndPreview() },
-        onPrintBitmapRequested = { bmp -> openPreviewWithBitmap(bmp, "Từ trang web") },
+        onRequestPrintCurrentPage = { handlePrimaryPrintAction() },
+        onPrintBitmapRequested = { bmp -> handleIncomingBitmapForPrint(bmp) },
         onPrintStatusMessage = { msg -> showMessage(msg) }
     )
 
     init {
-        usbPrinterManager.register()
+        viewModelScope.launch(Dispatchers.Default) {
+            usbPrinterManager.register()
+            bluetoothPrinterManager.register()
+        }
+
         viewModelScope.launch {
             settings.collect { s ->
                 if (_previewState.value.showPreviewSheet && _previewState.value.sourceBitmap != null) {
@@ -99,6 +108,15 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
         }
         viewModelScope.launch {
             val saved = settingsRepo.settings.first()
+            if (saved.savedBluetoothAddress.isNotBlank() &&
+                saved.transportMode != TransportMode.USB &&
+                bluetoothPrinterManager.isBluetoothEnabled() &&
+                bluetoothPrinterManager.hasConnectPermission()
+            ) {
+                launch(Dispatchers.IO) {
+                    bluetoothPrinterManager.preConnect(saved.savedBluetoothAddress)
+                }
+            }
             if (saved.autoCheckUpdates && saved.githubRepo.isNotBlank()) {
                 checkForUpdates(repoOverride = saved.githubRepo, manual = false)
             }
@@ -107,7 +125,13 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
 
     override fun onCleared() {
         super.onCleared()
+        flushWebSession()
         usbPrinterManager.unregister()
+        bluetoothPrinterManager.unregister()
+    }
+
+    fun flushWebSession() {
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     fun attachWebView(webView: WebView) {
@@ -174,10 +198,10 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
-    fun captureCurrentWebPageAndPreview() {
+    fun handlePrimaryPrintAction() {
         val wv = webViewRef
         if (wv == null) {
-            showMessage("WebView chưa sẵn sàng.")
+            showMessage("Trang web chưa tải xong.")
             return
         }
         val bmp = captureWebViewVisibleBitmap(wv)
@@ -185,48 +209,48 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
             showMessage("Không chụp được nội dung nhãn trên màn hình.")
             return
         }
-        openPreviewWithBitmap(bmp, "Trang web hiện tại")
+        handleIncomingBitmapForPrint(bmp)
     }
 
-    fun openPreviewFromImageUri(uri: Uri) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val bmp = runCatching {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream)
-                }
-            }.getOrNull()
+    private fun handleIncomingBitmapForPrint(bitmap: Bitmap) {
+        val currentSettings = settings.value
+        if (currentSettings.instantPrintNoPreview && hasReadyPrinter(currentSettings)) {
+            printBitmapDirectly(bitmap, currentSettings)
+        } else {
+            openPreviewWithBitmap(bitmap)
+        }
+    }
 
-            if (bmp != null) {
-                openPreviewWithBitmap(bmp, "Ảnh từ máy")
-            } else {
-                showMessage("Không thể đọc ảnh đã chọn.")
+    private fun printBitmapDirectly(source: Bitmap, currentSettings: PrinterSettings) {
+        viewModelScope.launch {
+            _previewState.update { it.copy(isPrinting = true) }
+            val payload = withContext(Dispatchers.Default) {
+                val mono = ThermalImageEncoder.prepareMonochromeBitmap(
+                    source = source,
+                    targetWidthPx = currentSettings.labelPreset.widthPx,
+                    targetHeightPx = currentSettings.labelPreset.heightPx,
+                    threshold = currentSettings.threshold,
+                    ditherMode = currentSettings.ditherMode,
+                    autoTrim = currentSettings.autoTrimWhitespace
+                )
+                encodeThermalPayload(mono, currentSettings, currentSettings.defaultCopies)
             }
+            val result = sendToActivePrinter(payload, currentSettings)
+            _previewState.update { it.copy(isPrinting = false) }
+            result.fold(
+                onSuccess = { via -> showMessage("Đã gửi lệnh in qua $via") },
+                onFailure = { err -> showMessage(err.message ?: "Không thể gửi lệnh in.") }
+            )
         }
     }
 
-    fun openQuickCustomLabelPreview(
-        title: String,
-        subtitle: String,
-        barcodeText: String,
-        note: String
-    ) {
-        viewModelScope.launch(Dispatchers.Default) {
-            val preset = settings.value.labelPreset
-            val w = preset.widthPx
-            val h = preset.heightPx ?: 420
-            val bmp = renderQuickLabelBitmap(w, h, title, subtitle, barcodeText, note)
-            openPreviewWithBitmap(bmp, "Nhãn tự tạo")
-        }
-    }
-
-    fun openPreviewWithBitmap(bitmap: Bitmap, sourceLabel: String) {
+    fun openPreviewWithBitmap(bitmap: Bitmap) {
         val currentSettings = settings.value
         _previewState.update {
             it.copy(
                 showPreviewSheet = true,
                 sourceBitmap = bitmap,
                 copies = currentSettings.defaultCopies,
-                sourceLabel = sourceLabel,
                 isPreparingPreview = true
             )
         }
@@ -259,16 +283,220 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
         _previewState.update { it.copy(showPreviewSheet = false) }
     }
 
+    fun printCurrentPreview() {
+        val preview = _previewState.value.monochromePreview
+        if (preview == null) {
+            showMessage("Bản xem trước chưa sẵn sàng.")
+            return
+        }
+        val currentSettings = settings.value
+        val copies = _previewState.value.copies
+
+        viewModelScope.launch {
+            _previewState.update { it.copy(isPrinting = true) }
+            val payload = withContext(Dispatchers.Default) {
+                encodeThermalPayload(preview, currentSettings, copies)
+            }
+
+            val result = sendToActivePrinter(payload, currentSettings)
+            _previewState.update { it.copy(isPrinting = false) }
+
+            result.fold(
+                onSuccess = { via ->
+                    showMessage("Đã in $copies nhãn qua $via")
+                    _previewState.update { it.copy(showPreviewSheet = false) }
+                },
+                onFailure = { err ->
+                    showMessage(err.message ?: "Không thể gửi lệnh in.")
+                }
+            )
+        }
+    }
+
+    fun printTestPage() {
+        val currentSettings = settings.value
+        val activeUsb = usbDevices.value.firstOrNull { it.deviceId == selectedUsbDeviceId.value }
+        val printerName = when {
+            activeUsb != null && activeUsb.hasPermission -> activeUsb.displayName
+            currentSettings.savedBluetoothName.isNotBlank() -> currentSettings.savedBluetoothName
+            else -> "Xprinter"
+        }
+
+        viewModelScope.launch {
+            val payload = withContext(Dispatchers.Default) {
+                when (currentSettings.protocol) {
+                    PrinterProtocol.TSPL -> ThermalImageEncoder.buildTestTsplLabel(
+                        preset = currentSettings.labelPreset,
+                        printerName = printerName
+                    )
+                    PrinterProtocol.ESC_POS -> ThermalImageEncoder.buildTestEscPosReceipt(
+                        printerName = printerName,
+                        autoCut = currentSettings.autoCutEscPos
+                    )
+                }
+            }
+            val result = sendToActivePrinter(payload, currentSettings)
+            result.fold(
+                onSuccess = { via -> showMessage("Đã in thử qua $via") },
+                onFailure = { err -> showMessage(err.message ?: "In thử thất bại.") }
+            )
+        }
+    }
+
+    fun selectBluetoothPrinter(device: BluetoothPrinterDeviceInfo) {
+        if (!device.isBonded) {
+            bluetoothPrinterManager.pairDevice(device.address)
+            showMessage("Đang ghép nối với ${device.displayName}...")
+        }
+        updateSettings {
+            it.copy(
+                savedBluetoothAddress = device.address,
+                savedBluetoothName = device.displayName,
+                transportMode = if (it.transportMode == TransportMode.USB) TransportMode.AUTO else it.transportMode
+            )
+        }
+        if (device.isBonded) {
+            preConnectBluetooth(device.address, silent = true)
+        }
+    }
+
+    fun preConnectBluetooth(address: String = settings.value.savedBluetoothAddress, silent: Boolean = false) {
+        if (address.isBlank()) return
+        viewModelScope.launch {
+            _isConnectingBluetooth.value = true
+            val res = bluetoothPrinterManager.preConnect(address)
+            _isConnectingBluetooth.value = false
+            if (!silent) {
+                res.fold(
+                    onSuccess = { name -> showMessage("Đã giữ kết nối siêu tốc với $name") },
+                    onFailure = { err -> showMessage(err.message ?: "Không kết nối được Bluetooth.") }
+                )
+            }
+        }
+    }
+
+    fun disconnectBluetooth() {
+        viewModelScope.launch {
+            bluetoothPrinterManager.disconnectActive()
+            showMessage("Đã ngắt giữ kết nối Bluetooth")
+        }
+    }
+
+    fun hasReadyPrinter(s: PrinterSettings = settings.value): Boolean {
+        val usbReady = usbDevices.value.any { it.deviceId == selectedUsbDeviceId.value && it.hasPermission }
+        val btReady = s.savedBluetoothAddress.isNotBlank() && bluetoothPrinterManager.isBluetoothEnabled()
+        return when (s.transportMode) {
+            TransportMode.USB -> usbReady
+            TransportMode.BLUETOOTH -> btReady
+            TransportMode.AUTO -> usbReady || btReady
+        }
+    }
+
+    fun activePrinterSummary(s: PrinterSettings = settings.value): Pair<String, Boolean> {
+        val usbDev = usbDevices.value.firstOrNull { it.deviceId == selectedUsbDeviceId.value }
+        val usbReady = usbDev != null && usbDev.hasPermission
+        val btReady = s.savedBluetoothAddress.isNotBlank() && bluetoothPrinterManager.isBluetoothEnabled()
+        val btKeepAlive = btReady && activeBluetoothAddress.value == s.savedBluetoothAddress
+        return when (s.transportMode) {
+            TransportMode.USB -> {
+                if (usbReady) "USB · ${usbDev!!.displayName}" to true
+                else if (usbDev != null) "USB · Cần cấp quyền" to false
+                else "USB · Chưa cắm cáp" to false
+            }
+            TransportMode.BLUETOOTH -> {
+                val btName = s.savedBluetoothName.ifBlank { s.savedBluetoothAddress }
+                when {
+                    btKeepAlive -> "BT Siêu tốc · $btName" to true
+                    btReady -> "BT · $btName" to true
+                    s.savedBluetoothAddress.isNotBlank() -> "BT · Bật Bluetooth" to false
+                    else -> "BT · Chưa chọn máy in" to false
+                }
+            }
+            TransportMode.AUTO -> {
+                val btName = s.savedBluetoothName.ifBlank { s.savedBluetoothAddress }
+                when {
+                    usbReady -> "USB · ${usbDev!!.displayName}" to true
+                    btKeepAlive -> "BT Siêu tốc · $btName" to true
+                    btReady -> "BT · $btName" to true
+                    usbDev != null -> "USB · Cần cấp quyền" to false
+                    else -> "Chưa kết nối USB / BT" to false
+                }
+            }
+        }
+    }
+
+    private suspend fun sendToActivePrinter(
+        payload: ByteArray,
+        currentSettings: PrinterSettings
+    ): Result<String> {
+        val usbDev = usbDevices.value.firstOrNull { it.deviceId == selectedUsbDeviceId.value }
+        val usbReady = usbDev != null && usbDev.hasPermission
+        val btAddr = currentSettings.savedBluetoothAddress
+
+        return when (currentSettings.transportMode) {
+            TransportMode.USB -> {
+                usbPrinterManager.sendRawBytes(payload).map { "USB (${it / 1024} KB)" }
+            }
+            TransportMode.BLUETOOTH -> {
+                bluetoothPrinterManager.sendRawBytes(btAddr, payload)
+                    .map { "Bluetooth (${currentSettings.savedBluetoothName.ifBlank { btAddr }})" }
+            }
+            TransportMode.AUTO -> {
+                when {
+                    usbReady -> usbPrinterManager.sendRawBytes(payload).map { "USB (${it / 1024} KB)" }
+                    btAddr.isNotBlank() -> bluetoothPrinterManager.sendRawBytes(btAddr, payload)
+                        .map { "Bluetooth (${currentSettings.savedBluetoothName.ifBlank { btAddr }})" }
+                    usbDev != null -> {
+                        usbPrinterManager.requestPermission(usbDev.deviceId)
+                        Result.failure(SecurityException("Vui lòng bấm OK để cấp quyền USB cho ${usbDev.displayName}."))
+                    }
+                    else -> Result.failure(
+                        IllegalStateException("Chưa kết nối máy in. Mở Cài đặt để cắm USB hoặc chọn máy in Bluetooth.")
+                    )
+                }
+            }
+        }
+    }
+
+    private fun encodeThermalPayload(
+        monoBitmap: Bitmap,
+        currentSettings: PrinterSettings,
+        copies: Int
+    ): ByteArray {
+        return when (currentSettings.protocol) {
+            PrinterProtocol.TSPL -> ThermalImageEncoder.encodeTsplBitmapCommand(
+                monochromeBitmap = monoBitmap,
+                widthMm = currentSettings.labelPreset.widthMm,
+                heightMm = currentSettings.labelPreset.heightMm,
+                gapMm = currentSettings.labelPreset.gapMm,
+                density = currentSettings.density,
+                speed = currentSettings.speed,
+                copies = copies,
+                invertBits = currentSettings.invertTsplBits
+            )
+            PrinterProtocol.ESC_POS -> ThermalImageEncoder.encodeEscPosRasterCommand(
+                monochromeBitmap = monoBitmap,
+                autoCut = currentSettings.autoCutEscPos,
+                copies = copies
+            )
+        }
+    }
+
     fun checkForUpdates(repoOverride: String? = null, manual: Boolean = true) {
-        val rawRepo = (repoOverride ?: settings.value.githubRepo).trim()
-        val normalized = GitHubUpdateChecker.normalizeRepoSlug(rawRepo)
-        if (normalized == null) {
+        val rawInput = (repoOverride ?: settings.value.githubRepo).trim()
+        val source = GitHubUpdateChecker.resolveUpdateSource(rawInput)
+        if (source == null) {
             if (manual) {
                 _updateState.update {
-                    it.copy(statusMessage = "Nhập đúng dạng owner/repo hoặc link GitHub trước khi kiểm tra.")
+                    it.copy(statusMessage = "Nhập owner/repo GitHub hoặc đường dẫn .json hợp lệ trước khi kiểm tra.")
                 }
             }
             return
+        }
+
+        val normalized = when (source) {
+            is GitHubUpdateChecker.UpdateSource.GitHubRepo -> source.slug
+            is GitHubUpdateChecker.UpdateSource.DirectJsonUrl -> source.url
         }
 
         if (normalized != settings.value.githubRepo) {
@@ -279,7 +507,7 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
             _updateState.update {
                 it.copy(
                     isChecking = true,
-                    statusMessage = if (manual) "Đang kiểm tra phiên bản mới trên GitHub..." else null
+                    statusMessage = if (manual) "Đang kiểm tra phiên bản mới..." else null
                 )
             }
             val result = GitHubUpdateChecker.checkLatestRelease(
@@ -324,82 +552,6 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
         _updateState.update { it.copy(showUpdateDialog = false) }
     }
 
-    fun printCurrentPreview() {
-        val preview = _previewState.value.monochromePreview
-        if (preview == null) {
-            showMessage("Bản xem trước chưa sẵn sàng.")
-            return
-        }
-        val currentSettings = settings.value
-        val copies = _previewState.value.copies
-
-        viewModelScope.launch {
-            _previewState.update { it.copy(isPrinting = true) }
-            val payload = withContext(Dispatchers.Default) {
-                when (currentSettings.protocol) {
-                    PrinterProtocol.TSPL -> ThermalImageEncoder.encodeTsplBitmapCommand(
-                        monochromeBitmap = preview,
-                        widthMm = currentSettings.labelPreset.widthMm,
-                        heightMm = currentSettings.labelPreset.heightMm,
-                        gapMm = currentSettings.labelPreset.gapMm,
-                        density = currentSettings.density,
-                        speed = currentSettings.speed,
-                        copies = copies,
-                        invertBits = currentSettings.invertTsplBits
-                    )
-                    PrinterProtocol.ESC_POS -> ThermalImageEncoder.encodeEscPosRasterCommand(
-                        monochromeBitmap = preview,
-                        autoCut = currentSettings.autoCutEscPos,
-                        copies = copies
-                    )
-                }
-            }
-
-            val result = usbPrinterManager.sendRawBytes(payload)
-            _previewState.update { it.copy(isPrinting = false) }
-
-            result.fold(
-                onSuccess = { bytesSent ->
-                    showMessage("Đã in $copies nhãn qua USB (${bytesSent / 1024} KB)")
-                    _previewState.update { it.copy(showPreviewSheet = false) }
-                },
-                onFailure = { err ->
-                    showMessage(err.message ?: "Không thể in qua USB.")
-                }
-            )
-        }
-    }
-
-    fun printTestPage() {
-        val currentSettings = settings.value
-        val activeDevice = usbDevices.value.firstOrNull { it.deviceId == selectedDeviceId.value }
-        val printerName = activeDevice?.displayName ?: "Xprinter USB"
-
-        viewModelScope.launch {
-            val payload = withContext(Dispatchers.Default) {
-                when (currentSettings.protocol) {
-                    PrinterProtocol.TSPL -> ThermalImageEncoder.buildTestTsplLabel(
-                        preset = currentSettings.labelPreset,
-                        printerName = printerName
-                    )
-                    PrinterProtocol.ESC_POS -> ThermalImageEncoder.buildTestEscPosReceipt(
-                        printerName = printerName,
-                        autoCut = currentSettings.autoCutEscPos
-                    )
-                }
-            }
-            val result = usbPrinterManager.sendRawBytes(payload)
-            result.fold(
-                onSuccess = { bytesSent ->
-                    showMessage("Đã gửi nhãn in thử ($bytesSent bytes)")
-                },
-                onFailure = { err ->
-                    showMessage(err.message ?: "In thử thất bại.")
-                }
-            )
-        }
-    }
-
     fun updateSettings(transform: (PrinterSettings) -> PrinterSettings) {
         viewModelScope.launch {
             settingsRepo.updateSettings(transform)
@@ -412,97 +564,5 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
 
     fun consumeMessage() {
         _toastMessage.value = null
-    }
-
-    private fun renderQuickLabelBitmap(
-        widthPx: Int,
-        heightPx: Int,
-        title: String,
-        subtitle: String,
-        barcodeText: String,
-        note: String
-    ): Bitmap {
-        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        canvas.drawColor(Color.WHITE)
-
-        val borderPaint = Paint().apply {
-            color = Color.BLACK
-            style = Paint.Style.STROKE
-            strokeWidth = 4f
-        }
-        canvas.drawRect(12f, 12f, widthPx - 12f, heightPx - 12f, borderPaint)
-
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = (widthPx * 0.068f).coerceIn(26f, 54f)
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = (widthPx * 0.045f).coerceIn(18f, 36f)
-            typeface = Typeface.DEFAULT
-        }
-        val monoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            textSize = (widthPx * 0.044f).coerceIn(18f, 34f)
-            typeface = Typeface.MONOSPACE
-            textAlign = Paint.Align.CENTER
-        }
-
-        val pad = 32f
-        var y = pad + titlePaint.textSize
-        canvas.drawText(title.ifBlank { "NHÃN VẬN ĐƠN" }, pad, y, titlePaint)
-        y += bodyPaint.textSize * 1.4f
-        if (subtitle.isNotBlank()) {
-            canvas.drawText(subtitle, pad, y, bodyPaint)
-            y += bodyPaint.textSize * 1.3f
-        }
-
-        // Divider
-        val linePaint = Paint().apply {
-            color = Color.BLACK
-            strokeWidth = 2.5f
-        }
-        canvas.drawLine(pad, y, widthPx - pad, y, linePaint)
-        y += 28f
-
-        if (note.isNotBlank()) {
-            canvas.drawText(note, pad, y + bodyPaint.textSize, bodyPaint)
-            y += bodyPaint.textSize * 1.8f
-        }
-
-        // Crisp deterministic Code-style barcode bars from barcodeText
-        val code = barcodeText.ifBlank { "XP-88019234" }
-        val barAreaTop = y + 10f
-        val barAreaBottom = (heightPx - 64f).coerceAtLeast(barAreaTop + 60f)
-        val barAreaLeft = pad + 12f
-        val barAreaRight = widthPx - pad - 12f
-        val barFill = Paint().apply { color = Color.BLACK }
-
-        val pattern = buildList {
-            add(3); add(1); add(2); add(1)
-            code.forEach { ch ->
-                val v = ch.code
-                add(((v shr 0) and 3) + 1)
-                add(((v shr 2) and 2) + 1)
-                add(((v shr 4) and 3) + 1)
-                add(((v shr 6) and 2) + 1)
-            }
-            add(3); add(1); add(2); add(2)
-        }
-        val totalUnits = pattern.sum().coerceAtLeast(1)
-        val unitWidth = (barAreaRight - barAreaLeft) / totalUnits.toFloat()
-        var cursor = barAreaLeft
-        pattern.forEachIndexed { idx, units ->
-            val segW = units * unitWidth
-            if (idx % 2 == 0) {
-                canvas.drawRect(cursor, barAreaTop, cursor + segW, barAreaBottom, barFill)
-            }
-            cursor += segW
-        }
-
-        canvas.drawText(code, widthPx / 2f, barAreaBottom + monoPaint.textSize + 6f, monoPaint)
-        return bmp
     }
 }

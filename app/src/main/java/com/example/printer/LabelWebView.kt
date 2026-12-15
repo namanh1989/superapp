@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.net.Uri
 import android.util.Base64
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
@@ -45,6 +46,12 @@ fun LabelWebView(
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
                 setBackgroundColor(android.graphics.Color.WHITE)
+                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                overScrollMode = View.OVER_SCROLL_NEVER
+                scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+                isHorizontalScrollBarEnabled = false
+                isFocusable = true
+                isFocusableInTouchMode = true
 
                 val webView = this
                 CookieManager.getInstance().apply {
@@ -56,12 +63,15 @@ fun LabelWebView(
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     databaseEnabled = true
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     allowFileAccess = true
                     allowContentAccess = true
                     loadWithOverviewMode = true
                     useWideViewPort = true
-                    builtInZoomControls = true
+                    builtInZoomControls = false
                     displayZoomControls = false
+                    setSupportZoom(false)
+                    setSupportMultipleWindows(false)
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     mediaPlaybackRequiresUserGesture = false
                 }
@@ -69,6 +79,14 @@ fun LabelWebView(
                 addJavascriptInterface(bridge, "AndroidPrinter")
 
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): Boolean {
+                        val scheme = request.url?.scheme?.lowercase() ?: return false
+                        return scheme != "http" && scheme != "https"
+                    }
+
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                         onError(null)
                         onLoadingChanged(true)
@@ -80,6 +98,7 @@ fun LabelWebView(
                         onLoadingChanged(false)
                         if (url != null) onUrlChanged(url)
                         onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                        runCatching { CookieManager.getInstance().flush() }
                         view.evaluateJavascript(WebPrintBridge.INJECT_SCRIPT, null)
                     }
 
@@ -115,25 +134,35 @@ fun LabelWebView(
                 }
 
                 setDownloadListener(DownloadListener { url, _, _, mimeType, _ ->
-                    if (url.startsWith("data:image/")) {
-                        val base64 = url.substringAfter("base64,", "")
-                        val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
-                        val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                        if (bmp != null) {
-                            onDataImageDownload(bmp)
+                    when {
+                        url.startsWith("data:image/") -> {
+                            val base64 = url.substringAfter("base64,", "")
+                            val bytes = runCatching { Base64.decode(base64, Base64.DEFAULT) }.getOrNull()
+                            val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                            if (bmp != null) onDataImageDownload(bmp)
                         }
-                    } else if (mimeType?.startsWith("image/") == true) {
-                        // Fetch via JS fetch->base64 if needed
-                        evaluateJavascript(
-                            """
-                            fetch('$url').then(r=>r.blob()).then(b=>{
-                              var rd=new FileReader();
-                              rd.onloadend=function(){ if(window.AndroidPrinter) window.AndroidPrinter.printBase64Image(rd.result); };
-                              rd.readAsDataURL(b);
-                            });
-                            """.trimIndent(),
-                            null
-                        )
+                        url.startsWith("data:application/pdf") -> {
+                            bridge.printBase64Pdf(url)
+                        }
+                        url.startsWith("blob:") || mimeType?.startsWith("image/") == true || mimeType == "application/pdf" -> {
+                            evaluateJavascript(
+                                """
+                                fetch('$url').then(function(r){return r.blob();}).then(function(b){
+                                  var rd=new FileReader();
+                                  rd.onloadend=function(){
+                                    if(!window.AndroidPrinter)return;
+                                    if(b.type==='application/pdf'||(rd.result||'').indexOf('data:application/pdf')===0){
+                                      window.AndroidPrinter.printBase64Pdf(rd.result);
+                                    } else {
+                                      window.AndroidPrinter.printBase64Image(rd.result);
+                                    }
+                                  };
+                                  rd.readAsDataURL(b);
+                                });
+                                """.trimIndent(),
+                                null
+                            )
+                        }
                     }
                 })
 

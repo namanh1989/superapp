@@ -1,9 +1,14 @@
 package com.example.printer
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -12,8 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import kotlin.math.roundToInt
 
 class WebPrintBridge(
+    private val context: Context,
     private val usbPrinterManager: UsbPrinterManager,
     private val settingsProvider: () -> PrinterSettings,
     private val scope: CoroutineScope,
@@ -70,6 +78,47 @@ class WebPrintBridge(
     }
 
     @JavascriptInterface
+    fun printBase64Pdf(dataUrlOrBase64: String) {
+        scope.launch(Dispatchers.IO) {
+            val cleanBase64 = dataUrlOrBase64.substringAfter("base64,", dataUrlOrBase64).trim()
+            val bytes = runCatching { Base64.decode(cleanBase64, Base64.DEFAULT) }.getOrNull()
+            val bmp = bytes?.let { renderPdfBytesToBitmap(it, settingsProvider().labelPreset.widthPx) }
+            if (bmp != null) {
+                mainHandler.post { onPrintBitmapRequested(bmp) }
+            } else {
+                mainHandler.post { onPrintStatusMessage("Không đọc được tệp PDF nhãn.") }
+            }
+        }
+    }
+
+    private fun renderPdfBytesToBitmap(pdfBytes: ByteArray, targetWidthPx: Int): Bitmap? {
+        val tempFile = File.createTempFile("talon_", ".pdf", context.cacheDir)
+        return try {
+            tempFile.writeBytes(pdfBytes)
+            val pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            pfd.use { fd ->
+                PdfRenderer(fd).use { renderer ->
+                    if (renderer.pageCount <= 0) return null
+                    renderer.openPage(0).use { page ->
+                        val width = targetWidthPx.coerceAtLeast(384)
+                        val height = ((page.height.toFloat() / page.width.coerceAtLeast(1)) * width)
+                            .roundToInt()
+                            .coerceAtLeast(100)
+                        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        Canvas(bmp).drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        bmp
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { tempFile.delete() }
+        }
+    }
+
+    @JavascriptInterface
     fun printTsplRaw(tsplCommands: String) {
         scope.launch {
             val bytes = tsplCommands.toByteArray(Charsets.UTF_8)
@@ -120,7 +169,7 @@ class WebPrintBridge(
 
             if (target == null) {
                 dispatchWebUsbCallback(
-                    "window.__androidWebUsbReject('$requestId', 'Không tìm thấy máy in USB nào đang cắm vào điện thoại.');"
+                    "window.__androidWebUsbReject('$requestId', 'Không tìm thấy máy in USB nào đang cắm.');"
                 )
                 return@launch
             }
@@ -210,12 +259,80 @@ class WebPrintBridge(
               if (window.__xprinterBridgeInstalled) return;
               window.__xprinterBridgeInstalled = true;
 
-              // Override window.print() so web print buttons open native USB print preview
+              function sendBlobToNative(url) {
+                fetch(url).then(function(r) { return r.blob(); }).then(function(b) {
+                  var rd = new FileReader();
+                  rd.onloadend = function() {
+                    var res = rd.result || '';
+                    if (!window.AndroidPrinter) return;
+                    if (b.type === 'application/pdf' || res.indexOf('data:application/pdf') === 0) {
+                      window.AndroidPrinter.printBase64Pdf(res);
+                    } else {
+                      window.AndroidPrinter.printBase64Image(res);
+                    }
+                  };
+                  rd.readAsDataURL(b);
+                }).catch(function() {
+                  if (window.AndroidPrinter) window.AndroidPrinter.onWindowPrint();
+                });
+              }
+
+              // Override window.print() so web print buttons open our thermal print popup
               window.print = function() {
                 if (window.AndroidPrinter) {
                   window.AndroidPrinter.onWindowPrint();
                 }
               };
+
+              // Intercept window.open for blob:/data: PDF or print popup windows
+              var origOpen = window.open;
+              window.open = function(url) {
+                if (typeof url === 'string' && (url.indexOf('blob:') === 0 || url.indexOf('data:application/pdf') === 0 || url.indexOf('data:image/') === 0)) {
+                  sendBlobToNative(url);
+                  return { focus: function(){}, print: function(){}, close: function(){} };
+                }
+                if (!url || url === 'about:blank') {
+                  var writtenHtml = '';
+                  return {
+                    document: {
+                      open: function(){},
+                      write: function(h){ writtenHtml += (h || ''); },
+                      close: function(){}
+                    },
+                    focus: function(){},
+                    print: function(){
+                      if (window.AndroidPrinter) window.AndroidPrinter.onWindowPrint();
+                    },
+                    close: function(){}
+                  };
+                }
+                return origOpen ? origOpen.apply(window, arguments) : null;
+              };
+
+              // Mobile UI polish: remove 300ms tap delay, ugly tap gray flash, and enable smooth touch scrolling
+              if (!document.getElementById('__android_ui_polish')) {
+                var st = document.createElement('style');
+                st.id = '__android_ui_polish';
+                st.textContent = '* { -webkit-tap-highlight-color: transparent !important; } html, body { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; } button, a, input, select, [role="button"] { touch-action: manipulation; }';
+                (document.head || document.documentElement).appendChild(st);
+              }
+
+              // Keep focused inputs centered above the Android soft keyboard
+              if (!window.__keyboardScrollHelper) {
+                window.__keyboardScrollHelper = true;
+                document.addEventListener('focusin', function(e) {
+                  var el = e.target;
+                  if (!el) return;
+                  var tag = (el.tagName || '').toLowerCase();
+                  if (tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable) {
+                    setTimeout(function() {
+                      try {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+                      } catch (_) {}
+                    }, 180);
+                  }
+                }, true);
+              }
 
               // Support postMessage bridge
               window.addEventListener('message', function(ev) {
@@ -268,7 +385,6 @@ class WebPrintBridge(
                 }
 
                 function wrapUsbDevice(meta) {
-                  var opened = false;
                   return {
                     vendorId: meta.vendorId,
                     productId: meta.productId,
@@ -294,13 +410,10 @@ class WebPrintBridge(
                     open: function() {
                       var ok = window.AndroidPrinter.webUsbOpen(meta.deviceId);
                       if (!ok) return Promise.reject(new Error('Cannot open USB printer'));
-                      opened = true;
                       this.opened = true;
                       return Promise.resolve();
                     },
-                    selectConfiguration: function(val) {
-                      return Promise.resolve();
-                    },
+                    selectConfiguration: function() { return Promise.resolve(); },
                     claimInterface: function(intfNum) {
                       var ok = window.AndroidPrinter.webUsbClaimInterface(meta.deviceId, intfNum || 0);
                       if (!ok) return Promise.reject(new Error('Cannot claim USB interface'));
@@ -315,7 +428,6 @@ class WebPrintBridge(
                     },
                     close: function() {
                       window.AndroidPrinter.webUsbClose(meta.deviceId);
-                      opened = false;
                       this.opened = false;
                       return Promise.resolve();
                     }

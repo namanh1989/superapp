@@ -1,8 +1,14 @@
 package com.example.printer
 
+enum class TransportMode(val label: String, val subtitle: String) {
+    AUTO("Tự động (USB → Bluetooth)", "Ưu tiên cáp USB nếu đang cắm, tự chuyển Bluetooth nếu không có USB"),
+    USB("Chỉ USB OTG", "Luôn gửi lệnh in qua dây cáp USB"),
+    BLUETOOTH("Chỉ Bluetooth", "Luôn gửi lệnh in không dây qua máy in Bluetooth")
+}
+
 enum class PrinterProtocol(val label: String, val subtitle: String) {
     TSPL("TSPL (In Nhãn / Tem)", "Xprinter XP-350B, 365B, 420B, 470B..."),
-    ESC_POS("ESC/POS (Hóa Đơn / Cuộn)", "Xprinter XP-58, XP-80, Q200, N160II...")
+    ESC_POS("ESC/POS (Hóa Đơn / Cuộn)", "Xprinter XP-58, XP-80, Q200, P300...")
 }
 
 enum class DitherMode(val label: String) {
@@ -19,27 +25,27 @@ enum class LabelPreset(
     val gapMm: Int,
     val isContinuous: Boolean
 ) {
-    LABEL_100x150("100 × 150 mm (Vận đơn)", 100, 150, 800, 1200, 3, false),
-    LABEL_76x130("76 × 130 mm (GHTK / GHN)", 76, 130, 608, 1040, 3, false),
-    LABEL_80x100("80 × 100 mm", 80, 100, 640, 800, 3, false),
-    LABEL_58x40("58 × 40 mm (Tem hàng)", 58, 40, 464, 320, 2, false),
-    LABEL_50x30("50 × 30 mm (Tem nhỏ)", 50, 30, 400, 240, 2, false),
-    ROLL_80MM("Cuộn 80 mm (Liên tục)", 72, 0, 576, null, 0, true),
-    ROLL_58MM("Cuộn 58 mm (Liên tục)", 48, 0, 384, null, 0, true)
+    LABEL_100x50("100 × 50 mm", 100, 50, 800, 400, 3, false),
+    LABEL_100x80("100 × 80 mm", 100, 80, 800, 640, 3, false),
+    LABEL_100x100("100 × 100 mm", 100, 100, 800, 800, 3, false)
 }
 
 data class PrinterSettings(
     val webUrl: String = DEFAULT_WEB_URL,
+    val transportMode: TransportMode = TransportMode.AUTO,
+    val savedBluetoothAddress: String = "",
+    val savedBluetoothName: String = "",
     val protocol: PrinterProtocol = PrinterProtocol.TSPL,
-    val labelPreset: LabelPreset = LabelPreset.LABEL_100x150,
+    val labelPreset: LabelPreset = LabelPreset.LABEL_100x50,
     val density: Int = 8,
-    val speed: Int = 4,
+    val speed: Int = 5,
     val threshold: Int = 150,
     val ditherMode: DitherMode = DitherMode.THRESHOLD,
     val autoTrimWhitespace: Boolean = true,
     val invertTsplBits: Boolean = false,
     val autoCutEscPos: Boolean = true,
     val defaultCopies: Int = 1,
+    val instantPrintNoPreview: Boolean = false,
     val githubRepo: String = "",
     val autoCheckUpdates: Boolean = true
 ) {
@@ -67,4 +73,14 @@ data class UsbPrinterDeviceInfo(
 
     val hexIds: String
         get() = "VID:${vendorId.toString(16).uppercase().padStart(4, '0')} PID:${productId.toString(16).uppercase().padStart(4, '0')}"
+}
+
+data class BluetoothPrinterDeviceInfo(
+    val name: String,
+    val address: String,
+    val isBonded: Boolean,
+    val isLikelyPrinter: Boolean
+) {
+    val displayName: String
+        get() = name.ifBlank { "Bluetooth Printer" }
 }

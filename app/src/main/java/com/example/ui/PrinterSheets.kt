@@ -1,52 +1,62 @@
 package com.example.ui
 
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Cable
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Bluetooth
+import androidx.compose.material.icons.outlined.BluetoothConnected
+import androidx.compose.material.icons.outlined.BluetoothSearching
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ContentCut
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SettingsEthernet
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.outlined.Usb
-import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -55,488 +65,602 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.printer.BluetoothPrinterDeviceInfo
 import com.example.printer.DitherMode
-import com.example.printer.GitHubReleaseInfo
 import com.example.printer.LabelPreset
-import com.example.printer.PrintPreviewUiState
 import com.example.printer.PrinterProtocol
 import com.example.printer.PrinterSettings
+import com.example.printer.TransportMode
 import com.example.printer.UpdateUiState
 import com.example.printer.UsbPrinterDeviceInfo
+import com.example.printer.WebBrowserUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldConnected
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun UsbPrinterSheet(
-    devices: List<UsbPrinterDeviceInfo>,
-    selectedDeviceId: Int?,
-    usbLog: String,
-    settings: PrinterSettings,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
-    onSelectOrAuthorize: (Int) -> Unit,
-    onTestPrint: () -> Unit,
-    onOpenSettings: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = "Máy In Nhiệt USB",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = "Giao thức: ${settings.protocol.label} · ${settings.labelPreset.title}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.testTag("usb_refresh_button")
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Quét lại USB")
-                }
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = usbLog,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                )
-            }
-
-            if (devices.isEmpty()) {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.medium)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Cable,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(40.dp)
-                        )
-                        Text(
-                            text = "Chưa thấy máy in Xprinter qua USB",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = "1. Cắm đầu USB máy in vào điện thoại qua cáp OTG.\n2. Bật nguồn Xprinter và bật chế độ OTG trong Cài đặt Android (nếu máy yêu cầu).\n3. Chạm Quét lại USB hoặc đồng ý hộp thoại cấp quyền.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            } else {
-                devices.forEach { dev ->
-                    val isSelected = dev.deviceId == selectedDeviceId
-                    val borderColor = when {
-                        isSelected && dev.hasPermission -> EmeraldConnected
-                        isSelected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.outline
-                    }
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.5.dp, borderColor, MaterialTheme.shapes.medium)
-                            .clip(MaterialTheme.shapes.medium)
-                            .clickable { onSelectOrAuthorize(dev.deviceId) }
-                            .testTag("usb_device_card_${dev.deviceId}")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (dev.hasPermission) EmeraldConnected.copy(alpha = 0.15f)
-                                        else AmberWarning.copy(alpha = 0.16f)
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (dev.hasPermission) Icons.Outlined.CheckCircle else Icons.Outlined.Usb,
-                                    contentDescription = null,
-                                    tint = if (dev.hasPermission) EmeraldConnected else AmberWarning
-                                )
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = dev.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = dev.hexIds + if (dev.isLikelyPrinter) " · Máy in" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = if (dev.hasPermission) {
-                                        "Đã cấp quyền · Sẵn sàng in"
-                                    } else {
-                                        "Chạm để cấp quyền USB"
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (dev.hasPermission) EmeraldConnected else AmberWarning,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onOpenSettings()
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("usb_sheet_settings_btn")
-                ) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Cấu hình")
-                }
-
-                Button(
-                    onClick = onTestPrint,
-                    enabled = devices.any { it.hasPermission },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("test_print_button")
-                ) {
-                    Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("In Thử")
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PrintPreviewSheet(
-    previewState: PrintPreviewUiState,
-    settings: PrinterSettings,
-    activeDevice: UsbPrinterDeviceInfo?,
-    onDismiss: () -> Unit,
-    onCopiesChange: (Int) -> Unit,
-    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit,
-    onPrintClick: () -> Unit,
-    onConnectUsbClick: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Xem Trước Nhãn Nhiệt",
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    Text(
-                        text = "${previewState.sourceLabel} · ${settings.labelPreset.title}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Text(
-                    text = settings.protocol.name,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-
-            // Thermal paper WYSIWYG frame
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 180.dp, max = 300.dp)
-                    .clip(MaterialTheme.shapes.medium)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(14.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                val bw = previewState.monochromePreview
-                if (previewState.isPreparingPreview && bw == null) {
-                    CircularProgressIndicator()
-                } else if (bw != null) {
-                    Image(
-                        bitmap = bw.asImageBitmap(),
-                        contentDescription = "Bản xem trước nhãn đen trắng",
-                        contentScale = ContentScale.Fit,
-                        filterQuality = FilterQuality.None,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 270.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.White)
-                            .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(6.dp))
-                    )
-                }
-            }
-
-            // Quick paper size selector
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LabelPreset.entries.forEach { preset ->
-                    FilterChip(
-                        selected = settings.labelPreset == preset,
-                        onClick = { onUpdateSettings { it.copy(labelPreset = preset) } },
-                        label = { Text(preset.title.substringBefore(" (")) }
-                    )
-                }
-            }
-
-            // Quick monochrome tuning
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FilterChip(
-                    selected = settings.autoTrimWhitespace,
-                    onClick = {
-                        onUpdateSettings { it.copy(autoTrimWhitespace = !it.autoTrimWhitespace) }
-                    },
-                    leadingIcon = { Icon(Icons.Outlined.ContentCut, null, Modifier.size(16.dp)) },
-                    label = { Text("Cắt viền trắng") }
-                )
-                FilterChip(
-                    selected = settings.ditherMode == DitherMode.THRESHOLD,
-                    onClick = {
-                        val next = if (settings.ditherMode == DitherMode.THRESHOLD) {
-                            DitherMode.FLOYD_STEINBERG
-                        } else {
-                            DitherMode.THRESHOLD
-                        }
-                        onUpdateSettings { it.copy(ditherMode = next) }
-                    },
-                    label = {
-                        Text(
-                            if (settings.ditherMode == DitherMode.THRESHOLD) "Sắc nét (QR/Mã)" else "Mịn (Ảnh)"
-                        )
-                    }
-                )
-            }
-
-            // Copies stepper + USB status
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Số lượng bản in", style = MaterialTheme.typography.titleSmall)
-                    val usbReady = activeDevice != null && activeDevice.hasPermission
-                    Text(
-                        text = if (usbReady) "USB: ${activeDevice!!.displayName}" else "Chưa kết nối máy in USB",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (usbReady) EmeraldConnected else AmberWarning
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { onCopiesChange(-1) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Text("-", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = "${previewState.copies}",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                    OutlinedButton(
-                        onClick = { onCopiesChange(1) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Text("+", style = MaterialTheme.typography.titleMedium)
-                    }
-                }
-            }
-
-            val isUsbReady = activeDevice != null && activeDevice.hasPermission
-            if (!isUsbReady) {
-                OutlinedButton(
-                    onClick = onConnectUsbClick,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.Outlined.WarningAmber, contentDescription = null, tint = AmberWarning)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        if (activeDevice == null) "Cắm cáp USB & chọn máy in Xprinter"
-                        else "Cấp quyền USB cho ${activeDevice.displayName}"
-                    )
-                }
-            }
-
-            Button(
-                onClick = onPrintClick,
-                enabled = !previewState.isPrinting && previewState.monochromePreview != null && isUsbReady,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("confirm_usb_print_button")
-            ) {
-                if (previewState.isPrinting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Đang gửi lệnh tới Xprinter...")
-                } else {
-                    Icon(Icons.Outlined.Print, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("In Trực Tiếp Qua USB (${previewState.copies} bản)")
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 fun PrinterSettingsSheet(
     settings: PrinterSettings,
+    webState: WebBrowserUiState,
+    printerSummary: String,
+    isPrinterReady: Boolean,
+    usbDevices: List<UsbPrinterDeviceInfo>,
+    selectedUsbId: Int?,
+    usbLog: String,
+    btDevices: List<BluetoothPrinterDeviceInfo>,
+    activeBtAddr: String?,
+    isConnectingBt: Boolean,
+    isScanningBt: Boolean,
+    btLog: String,
     updateState: UpdateUiState,
     onDismiss: () -> Unit,
-    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit,
+    onWebBack: () -> Unit,
+    onWebReload: () -> Unit,
+    onWebHome: () -> Unit,
     onSaveAndOpenUrl: (String) -> Unit,
-    onCheckUpdates: (String) -> Unit
+    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit,
+    onRefreshUsb: () -> Unit,
+    onSelectUsb: (Int) -> Unit,
+    onScanBluetooth: () -> Unit,
+    onOpenSystemBluetooth: () -> Unit,
+    onSelectBluetooth: (BluetoothPrinterDeviceInfo) -> Unit,
+    onPreConnectBluetooth: () -> Unit,
+    onDisconnectBluetooth: () -> Unit,
+    onTestPrint: () -> Unit,
+    onCheckUpdates: (String) -> Unit,
+    onOpenUpdateDialog: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = LocalHapticFeedback.current
+    var selectedTab by remember { mutableIntStateOf(0) }
     var urlField by remember(settings.webUrl) { mutableStateOf(settings.webUrl) }
     var repoField by remember(settings.githubRepo) { mutableStateOf(settings.githubRepo) }
 
+    val tabScroll0 = rememberScrollState()
+    val tabScroll1 = rememberScrollState()
+    val tabScroll2 = rememberScrollState()
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
-        Column(
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            val isCompact = maxWidth < 350.dp
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = if (isCompact) 14.dp else 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Header + live status pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text("Cài Đặt", style = MaterialTheme.typography.headlineSmall)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isPrinterReady) EmeraldConnected else AmberWarning)
+                            )
+                            Text(
+                                text = printerSummary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isPrinterReady) EmeraldConnected else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (updateState.releaseInfo?.isNewer == true) {
+                        TextButton(onClick = onOpenUpdateDialog) {
+                            Text("Bản mới ${updateState.releaseInfo.tagName}", color = EmeraldConnected)
+                        }
+                    } else {
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Đóng")
+                        }
+                    }
+                }
+
+                // Clean 3-tab selector
+                val tabs = listOf("Máy in", "Khổ in", "Hệ thống")
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    tabs.forEachIndexed { index, label ->
+                        SegmentedButton(
+                            selected = selectedTab == index,
+                            onClick = {
+                                if (selectedTab != index) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedTab = index
+                                }
+                            },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                            label = { Text(label, maxLines = 1) }
+                        )
+                    }
+                }
+
+                // Smooth horizontal animated tab body with preserved per-tab scroll state
+                AnimatedContent(
+                    targetState = selectedTab,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (slideInHorizontally(tween(180)) { dir * it / 5 } + fadeIn(tween(180)))
+                            .togetherWith(slideOutHorizontally(tween(140)) { -dir * it / 6 } + fadeOut(tween(120)))
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 470.dp),
+                    label = "settings_tab_content"
+                ) { tab ->
+                    when (tab) {
+                        0 -> PrinterConnectionsTab(
+                            settings = settings,
+                            usbDevices = usbDevices,
+                            selectedUsbId = selectedUsbId,
+                            usbLog = usbLog,
+                            btDevices = btDevices,
+                            activeBtAddr = activeBtAddr,
+                            isConnectingBt = isConnectingBt,
+                            isScanningBt = isScanningBt,
+                            btLog = btLog,
+                            scrollState = tabScroll0,
+                            onUpdateSettings = onUpdateSettings,
+                            onRefreshUsb = onRefreshUsb,
+                            onSelectUsb = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectUsb(it)
+                            },
+                            onScanBluetooth = onScanBluetooth,
+                            onOpenSystemBluetooth = onOpenSystemBluetooth,
+                            onSelectBluetooth = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectBluetooth(it)
+                            },
+                            onPreConnectBluetooth = onPreConnectBluetooth,
+                            onDisconnectBluetooth = onDisconnectBluetooth,
+                            onTestPrint = onTestPrint
+                        )
+
+                        1 -> PaperAndQualityTab(
+                            settings = settings,
+                            scrollState = tabScroll1,
+                            onUpdateSettings = onUpdateSettings
+                        )
+
+                        else -> SystemAndWebTab(
+                            webState = webState,
+                            settings = settings,
+                            urlField = urlField,
+                            repoField = repoField,
+                            updateState = updateState,
+                            scrollState = tabScroll2,
+                            onUrlFieldChange = { urlField = it },
+                            onRepoFieldChange = { repoField = it },
+                            onDismiss = onDismiss,
+                            onWebBack = onWebBack,
+                            onWebReload = onWebReload,
+                            onWebHome = onWebHome,
+                            onSaveAndOpenUrl = onSaveAndOpenUrl,
+                            onUpdateSettings = onUpdateSettings,
+                            onCheckUpdates = onCheckUpdates,
+                            onOpenUpdateDialog = onOpenUpdateDialog
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrinterConnectionsTab(
+    settings: PrinterSettings,
+    usbDevices: List<UsbPrinterDeviceInfo>,
+    selectedUsbId: Int?,
+    usbLog: String,
+    btDevices: List<BluetoothPrinterDeviceInfo>,
+    activeBtAddr: String?,
+    isConnectingBt: Boolean,
+    isScanningBt: Boolean,
+    btLog: String,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit,
+    onRefreshUsb: () -> Unit,
+    onSelectUsb: (Int) -> Unit,
+    onScanBluetooth: () -> Unit,
+    onOpenSystemBluetooth: () -> Unit,
+    onSelectBluetooth: (BluetoothPrinterDeviceInfo) -> Unit,
+    onPreConnectBluetooth: () -> Unit,
+    onDisconnectBluetooth: () -> Unit,
+    onTestPrint: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingsSectionCard(
+            title = "Phương thức kết nối",
+            icon = Icons.Outlined.SettingsEthernet
+        ) {
+            val modes = TransportMode.entries
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { idx, mode ->
+                    val shortName = when (mode) {
+                        TransportMode.AUTO -> "Tự động"
+                        TransportMode.USB -> "USB"
+                        TransportMode.BLUETOOTH -> "Bluetooth"
+                    }
+                    SegmentedButton(
+                        selected = settings.transportMode == mode,
+                        onClick = { onUpdateSettings { it.copy(transportMode = mode) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                        label = { Text(shortName, maxLines = 1) }
+                    )
+                }
+            }
+        }
+
+        SettingsSectionCard(
+            title = "USB OTG",
+            icon = Icons.Outlined.Usb
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (usbDevices.isEmpty()) usbLog else "${usbDevices.size} thiết bị USB",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onRefreshUsb) {
+                    Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Quét lại")
+                }
+            }
+            usbDevices.forEach { dev ->
+                CleanDeviceRow(
+                    title = dev.displayName,
+                    subtitle = if (dev.hasPermission) "${dev.hexIds} · Sẵn sàng" else "Chạm để cấp quyền USB",
+                    badge = if (dev.hasPermission) "Sẵn sàng" else null,
+                    isSelected = dev.deviceId == selectedUsbId,
+                    isReady = dev.hasPermission,
+                    icon = Icons.Outlined.Usb,
+                    onClick = { onSelectUsb(dev.deviceId) }
+                )
+            }
+        }
+
+        SettingsSectionCard(
+            title = "Bluetooth (In nhanh Keep-Alive)",
+            icon = Icons.Outlined.Bluetooth
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (btDevices.isEmpty()) btLog else "${btDevices.size} thiết bị",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row {
+                    TextButton(onClick = onOpenSystemBluetooth) {
+                        Text("Ghép nối")
+                    }
+                    TextButton(
+                        onClick = onScanBluetooth,
+                        modifier = Modifier.testTag("bt_scan_button")
+                    ) {
+                        if (isScanningBt) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Outlined.BluetoothSearching, null, Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("Tìm")
+                    }
+                }
+            }
+
+            if (settings.savedBluetoothAddress.isNotBlank()) {
+                val isKeepAliveActive = activeBtAddr == settings.savedBluetoothAddress
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BluetoothConnected,
+                            contentDescription = null,
+                            tint = if (isKeepAliveActive) EmeraldConnected else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isKeepAliveActive) "Đang giữ kết nối siêu tốc" else "Chưa giữ kết nối sẵn",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isKeepAliveActive) EmeraldConnected else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(
+                        enabled = !isConnectingBt,
+                        onClick = { if (isKeepAliveActive) onDisconnectBluetooth() else onPreConnectBluetooth() }
+                    ) {
+                        if (isConnectingBt) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(if (isKeepAliveActive) "Ngắt" else "Kết nối sẵn")
+                    }
+                }
+            }
+
+            btDevices.forEach { dev ->
+                val isSelected = dev.address == settings.savedBluetoothAddress
+                val isKeepAlive = isSelected && activeBtAddr == dev.address
+                CleanDeviceRow(
+                    title = dev.displayName,
+                    subtitle = "${dev.address} · ${if (dev.isBonded) "Đã ghép nối" else "Chạm để ghép nối"}",
+                    badge = if (isKeepAlive) "Siêu tốc" else if (isSelected && dev.isBonded) "Đã chọn" else null,
+                    isSelected = isSelected,
+                    isReady = dev.isBonded && isSelected,
+                    icon = Icons.Outlined.Bluetooth,
+                    onClick = { onSelectBluetooth(dev) }
+                )
+            }
+        }
+
+        Button(
+            onClick = onTestPrint,
+            shape = RoundedCornerShape(14.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .height(50.dp)
+                .testTag("test_print_button")
         ) {
-            Text("Cài Đặt Máy In & Web", style = MaterialTheme.typography.headlineSmall)
+            Icon(Icons.Outlined.Print, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("In Thử")
+        }
+    }
+}
+
+@Composable
+private fun PaperAndQualityTab(
+    settings: PrinterSettings,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingsSectionCard(
+            title = "Chuẩn & Khổ giấy",
+            icon = Icons.Outlined.Straighten
+        ) {
+            val protocols = PrinterProtocol.entries
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                protocols.forEachIndexed { idx, proto ->
+                    SegmentedButton(
+                        selected = settings.protocol == proto,
+                        onClick = { onUpdateSettings { it.copy(protocol = proto) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = protocols.size),
+                        label = {
+                            Text(
+                                if (proto == PrinterProtocol.TSPL) "TSPL (Nhãn)" else "ESC/POS (Cuộn)",
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+            }
+
+            // Strictly 3 web paper sizes: 100x50mm, 100x80mm, 100x100mm
+            val presets = LabelPreset.entries
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                presets.forEachIndexed { idx, preset ->
+                    SegmentedButton(
+                        selected = settings.labelPreset == preset,
+                        onClick = { onUpdateSettings { it.copy(labelPreset = preset) } },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = presets.size),
+                        label = {
+                            Text(
+                                preset.title.replace(" ", ""),
+                                maxLines = 1
+                            )
+                        }
+                    )
+                }
+            }
+        }
+
+        SettingsSectionCard(
+            title = "Tốc độ & Chất lượng in",
+            icon = Icons.Outlined.Speed
+        ) {
+            SettingSwitchRow(
+                title = "In ngay không cần xem trước",
+                checked = settings.instantPrintNoPreview,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(instantPrintNoPreview = v) } }
+            )
+            SettingSwitchRow(
+                title = "Tự động cắt viền trắng",
+                checked = settings.autoTrimWhitespace,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoTrimWhitespace = v) } }
+            )
+            SettingSwitchRow(
+                title = "Chế độ ảnh mịn (logo/hình)",
+                checked = settings.ditherMode == DitherMode.FLOYD_STEINBERG,
+                onCheckedChange = { smooth ->
+                    onUpdateSettings {
+                        it.copy(
+                            ditherMode = if (smooth) DitherMode.FLOYD_STEINBERG else DitherMode.THRESHOLD
+                        )
+                    }
+                }
+            )
+
+            LabeledSlider(
+                label = "Tương phản",
+                valueText = "${settings.threshold}",
+                value = settings.threshold.toFloat(),
+                valueRange = 80f..220f,
+                onValueChange = { v -> onUpdateSettings { it.copy(threshold = v.roundToInt()) } }
+            )
+
+            if (settings.protocol == PrinterProtocol.TSPL) {
+                LabeledSlider(
+                    label = "Độ đậm nhiệt",
+                    valueText = "${settings.density}/15",
+                    value = settings.density.toFloat(),
+                    valueRange = 1f..15f,
+                    onValueChange = { v -> onUpdateSettings { it.copy(density = v.roundToInt()) } }
+                )
+                LabeledSlider(
+                    label = "Tốc độ kéo giấy",
+                    valueText = "${settings.speed}/6",
+                    value = settings.speed.toFloat(),
+                    valueRange = 1f..6f,
+                    onValueChange = { v -> onUpdateSettings { it.copy(speed = v.roundToInt()) } }
+                )
+                SettingSwitchRow(
+                    title = "Đảo bit màu đen/trắng",
+                    checked = settings.invertTsplBits,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(invertTsplBits = v) } }
+                )
+            } else {
+                SettingSwitchRow(
+                    title = "Tự động cắt giấy sau khi in",
+                    checked = settings.autoCutEscPos,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoCutEscPos = v) } }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SystemAndWebTab(
+    webState: WebBrowserUiState,
+    settings: PrinterSettings,
+    urlField: String,
+    repoField: String,
+    updateState: UpdateUiState,
+    scrollState: androidx.compose.foundation.ScrollState,
+    onUrlFieldChange: (String) -> Unit,
+    onRepoFieldChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onWebBack: () -> Unit,
+    onWebReload: () -> Unit,
+    onWebHome: () -> Unit,
+    onSaveAndOpenUrl: (String) -> Unit,
+    onUpdateSettings: ((PrinterSettings) -> PrinterSettings) -> Unit,
+    onCheckUpdates: (String) -> Unit,
+    onOpenUpdateDialog: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        SettingsSectionCard(
+            title = "Điều hướng trang web",
+            icon = Icons.Outlined.Language
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onWebBack(); onDismiss() },
+                    enabled = webState.canGoBack,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Lùi", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onWebReload(); onDismiss() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Tải lại", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onWebHome(); onDismiss() },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f).height(46.dp)
+                ) {
+                    Icon(Icons.Outlined.Home, null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Chính", maxLines = 1)
+                }
+            }
 
             OutlinedTextField(
                 value = urlField,
-                onValueChange = { urlField = it },
-                label = { Text("Link Web mặc định") },
+                onValueChange = onUrlFieldChange,
+                label = { Text("Địa chỉ Web mặc định") },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("settings_url_input")
@@ -547,143 +671,42 @@ fun PrinterSettingsSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 TextButton(
-                    onClick = { urlField = PrinterSettings.DEFAULT_WEB_URL },
+                    onClick = { onUrlFieldChange(PrinterSettings.DEFAULT_WEB_URL) },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Mặc định SuperApp")
+                    Text("Mặc định")
                 }
                 Button(
-                    onClick = {
-                        onSaveAndOpenUrl(urlField)
-                        onDismiss()
-                    },
+                    onClick = { onSaveAndOpenUrl(urlField); onDismiss() },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Lưu & Mở Web")
+                    Text("Lưu & Mở")
                 }
             }
+        }
 
-            HorizontalDivider()
-
-            Text("Giao thức máy in Xprinter", style = MaterialTheme.typography.titleSmall)
-            PrinterProtocol.entries.forEach { proto ->
-                val selected = settings.protocol == proto
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            shape = MaterialTheme.shapes.small
-                        )
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable { onUpdateSettings { it.copy(protocol = proto) } }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(proto.label, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            proto.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            Text("Ngưỡng tương phản đen/trắng (${settings.threshold})", style = MaterialTheme.typography.titleSmall)
-            Slider(
-                value = settings.threshold.toFloat(),
-                onValueChange = { v -> onUpdateSettings { it.copy(threshold = v.roundToInt()) } },
-                valueRange = 80f..220f
-            )
-
-            if (settings.protocol == PrinterProtocol.TSPL) {
-                Text("Độ đậm nhiệt TSPL (Density: ${settings.density}/15)", style = MaterialTheme.typography.titleSmall)
-                Slider(
-                    value = settings.density.toFloat(),
-                    onValueChange = { v -> onUpdateSettings { it.copy(density = v.roundToInt()) } },
-                    valueRange = 1f..15f
-                )
-
-                Text("Tốc độ in TSPL (Speed: ${settings.speed})", style = MaterialTheme.typography.titleSmall)
-                Slider(
-                    value = settings.speed.toFloat(),
-                    onValueChange = { v -> onUpdateSettings { it.copy(speed = v.roundToInt()) } },
-                    valueRange = 1f..6f
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Đảo bit màu đen/trắng (TSPL)", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Bật nếu máy Xprinter của bạn in bị đảo nền đen",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = settings.invertTsplBits,
-                        onCheckedChange = { checked ->
-                            onUpdateSettings { it.copy(invertTsplBits = checked) }
-                        }
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Tự động cắt giấy sau khi in", style = MaterialTheme.typography.titleSmall)
-                    Switch(
-                        checked = settings.autoCutEscPos,
-                        onCheckedChange = { checked ->
-                            onUpdateSettings { it.copy(autoCutEscPos = checked) }
-                        }
-                    )
-                }
-            }
-
-            HorizontalDivider()
-
-            Text("Cập nhật qua GitHub Releases", style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (Code ${BuildConfig.VERSION_CODE})",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
+        SettingsSectionCard(
+            title = "Cập nhật online · v${BuildConfig.VERSION_NAME}",
+            icon = Icons.Outlined.SystemUpdate
+        ) {
             OutlinedTextField(
                 value = repoField,
-                onValueChange = { repoField = it },
-                label = { Text("GitHub Repo (owner/repo hoặc URL)") },
-                placeholder = { Text("vd: namanh/in-nhan-usb") },
+                onValueChange = onRepoFieldChange,
+                label = { Text("GitHub (owner/repo) hoặc link .json") },
+                placeholder = { Text("vd: namanh/in-nhan-usb hoặc https://.../version.json") },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("github_repo_input")
             )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Tự kiểm tra khi mở app", style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = settings.autoCheckUpdates,
-                    onCheckedChange = { checked ->
-                        onUpdateSettings { it.copy(autoCheckUpdates = checked) }
-                    }
-                )
-            }
+            SettingSwitchRow(
+                title = "Tự kiểm tra khi mở app",
+                checked = settings.autoCheckUpdates,
+                onCheckedChange = { v -> onUpdateSettings { it.copy(autoCheckUpdates = v) } }
+            )
 
             if (!updateState.statusMessage.isNullOrBlank()) {
                 Text(
@@ -697,26 +720,37 @@ fun PrinterSettingsSheet(
                 )
             }
 
-            Button(
+            if (updateState.releaseInfo?.isNewer == true) {
+                Button(
+                    onClick = onOpenUpdateDialog,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Tải bản mới ${updateState.releaseInfo.tagName}")
+                }
+            }
+
+            OutlinedButton(
                 onClick = { onCheckUpdates(repoField) },
                 enabled = !updateState.isChecking,
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("check_github_updates_button")
             ) {
                 if (updateState.isChecking) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text("Đang kiểm tra GitHub...")
+                    Text("Đang kiểm tra...")
                 } else {
-                    Icon(Icons.Outlined.SystemUpdate, contentDescription = null)
+                    Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Kiểm tra bản cập nhật")
+                    Text("Kiểm tra cập nhật")
                 }
             }
         }
@@ -724,154 +758,137 @@ fun PrinterSettingsSheet(
 }
 
 @Composable
-fun UpdateAvailableDialog(
-    release: GitHubReleaseInfo,
-    onDismiss: () -> Unit,
-    onOpenDownload: (String) -> Unit
+private fun LabeledSlider(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
 ) {
-    val targetUrl = release.apkDownloadUrl ?: release.htmlUrl
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Outlined.SystemUpdate,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = {
-            Text("Có bản cập nhật mới ${release.tagName}")
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} → Mới: ${release.tagName}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (release.releaseNotes.isNotBlank()) {
-                    Text(
-                        text = release.releaseNotes,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier
-                            .heightIn(max = 200.dp)
-                            .verticalScroll(rememberScrollState())
-                    )
-                } else {
-                    Text(
-                        text = "Bấm Tải bản mới để mở trình duyệt tải file APK từ GitHub Releases và cài đè lên ứng dụng.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onOpenDownload(targetUrl) },
-                modifier = Modifier.testTag("download_update_button")
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.surface
             ) {
-                Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (release.apkDownloadUrl != null) "Tải APK mới" else "Mở GitHub Release")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Để sau")
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
         }
-    )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QuickToolsSheet(
-    onDismiss: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onCreateCustomLabel: (title: String, subtitle: String, code: String, note: String) -> Unit
+private fun SettingSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var title by remember { mutableStateOf("ĐƠN GIAO HÀNG") }
-    var subtitle by remember { mutableStateOf("Người nhận: Khách hàng") }
-    var code by remember { mutableStateOf("XP-20261215-01") }
-    var note by remember { mutableStateOf("COD: 250.000đ · Hàng dễ vỡ") }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+private fun CleanDeviceRow(
+    title: String,
+    subtitle: String,
+    badge: String?,
+    isSelected: Boolean,
+    isReady: Boolean,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    val borderColor = when {
+        isSelected && isReady -> EmeraldConnected
+        isSelected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outline
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        else MaterialTheme.colorScheme.surface.copy(alpha = 0.75f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text("In Ảnh Hoặc Tạo Nhãn Nhanh", style = MaterialTheme.typography.headlineSmall)
-
-            OutlinedButton(
-                onClick = {
-                    onDismiss()
-                    onPickPhoto()
-                },
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("pick_image_print_button")
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isReady) EmeraldConnected.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Image, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Chọn ảnh nhãn / mã vận đơn từ điện thoại")
+                Icon(
+                    imageVector = if (isReady) Icons.Outlined.CheckCircle else icon,
+                    contentDescription = null,
+                    tint = if (isReady) EmeraldConnected else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
             }
-
-            HorizontalDivider()
-
-            Text("Tạo nhanh tem mã vạch", style = MaterialTheme.typography.titleSmall)
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Tiêu đề nhãn") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = subtitle,
-                onValueChange = { subtitle = it },
-                label = { Text("Thông tin phụ") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = code,
-                onValueChange = { code = it },
-                label = { Text("Mã vạch / Mã đơn") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("Ghi chú") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Button(
-                onClick = {
-                    onDismiss()
-                    onCreateCustomLabel(title, subtitle, code, note)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("generate_quick_label_button")
-            ) {
-                Icon(Icons.Outlined.QrCode2, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Xem trước & In tem này")
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (badge != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isReady) EmeraldConnected.copy(alpha = 0.16f)
+                    else MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isReady) EmeraldConnected else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
         }
     }

@@ -18,6 +18,27 @@ data class GitHubReleaseInfo(
 
 object GitHubUpdateChecker {
 
+    sealed class UpdateSource {
+        data class GitHubRepo(val slug: String) : UpdateSource()
+        data class DirectJsonUrl(val url: String) : UpdateSource()
+    }
+
+    fun resolveUpdateSource(input: String): UpdateSource? {
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return null
+
+        val isGitHubRepoUrl = trimmed.contains("github.com/", ignoreCase = true) &&
+            !trimmed.contains("raw.githubusercontent.com", ignoreCase = true) &&
+            !trimmed.endsWith(".json", ignoreCase = true)
+
+        if (!isGitHubRepoUrl && (trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true))) {
+            return UpdateSource.DirectJsonUrl(trimmed)
+        }
+
+        val slug = normalizeRepoSlug(trimmed) ?: return null
+        return UpdateSource.GitHubRepo(slug)
+    }
+
     fun normalizeRepoSlug(input: String): String? {
         val trimmed = input.trim()
             .removeSuffix("/")
@@ -105,40 +126,86 @@ object GitHubUpdateChecker {
         )
     }
 
+    fun parseCustomJson(
+        jsonString: String,
+        currentVersion: String,
+        fallbackUrl: String
+    ): GitHubReleaseInfo {
+        val obj = JSONObject(jsonString)
+        val tagName = optNonNullString(obj, "version")
+            .ifBlank { optNonNullString(obj, "tag_name") }
+            .ifBlank { optNonNullString(obj, "versionName") }
+        val title = optNonNullString(obj, "title")
+            .ifBlank { optNonNullString(obj, "name") }
+            .ifBlank { tagName }
+        val notes = optNonNullString(obj, "notes")
+            .ifBlank { optNonNullString(obj, "releaseNotes") }
+            .ifBlank { optNonNullString(obj, "body") }
+            .trim()
+        val apkUrl = optNonNullString(obj, "apkUrl")
+            .ifBlank { optNonNullString(obj, "downloadUrl") }
+            .ifBlank { optNonNullString(obj, "url") }
+            .ifBlank { null }
+        val pageUrl = optNonNullString(obj, "htmlUrl")
+            .ifBlank { optNonNullString(obj, "pageUrl") }
+            .ifBlank { apkUrl ?: fallbackUrl }
+
+        return GitHubReleaseInfo(
+            tagName = tagName.ifBlank { currentVersion },
+            title = title,
+            releaseNotes = notes,
+            htmlUrl = pageUrl,
+            apkDownloadUrl = apkUrl,
+            publishedAt = optNonNullString(obj, "publishedAt"),
+            isNewer = tagName.isNotBlank() && isNewerVersion(tagName, currentVersion)
+        )
+    }
+
     suspend fun checkLatestRelease(
         repoInput: String,
         currentVersion: String
     ): Result<GitHubReleaseInfo> = withContext(Dispatchers.IO) {
-        val slug = normalizeRepoSlug(repoInput)
+        val source = resolveUpdateSource(repoInput)
             ?: return@withContext Result.failure(
-                IllegalArgumentException("Repo không hợp lệ. Nhập dạng owner/repo hoặc link GitHub.")
+                IllegalArgumentException("Nguồn cập nhật không hợp lệ. Nhập owner/repo GitHub hoặc link JSON.")
             )
+
+        val requestUrl = when (source) {
+            is UpdateSource.GitHubRepo -> "https://api.github.com/repos/${source.slug}/releases/latest"
+            is UpdateSource.DirectJsonUrl -> source.url
+        }
 
         var conn: HttpURLConnection? = null
         try {
-            val url = URL("https://api.github.com/repos/$slug/releases/latest")
+            val url = URL(requestUrl)
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
-                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("Accept", "application/vnd.github+json, application/json")
                 setRequestProperty("User-Agent", "InNhanUSB-Android")
+                setRequestProperty("Cache-Control", "no-cache")
             }
 
             val code = conn.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                return@withContext Result.failure(
-                    IllegalStateException("Chưa có bản phát hành (Release) nào trên GitHub cho $slug.")
-                )
+                val msg = when (source) {
+                    is UpdateSource.GitHubRepo -> "Chưa có bản phát hành (Release) nào trên GitHub cho ${source.slug}."
+                    is UpdateSource.DirectJsonUrl -> "Không tìm thấy tệp JSON cập nhật (HTTP 404)."
+                }
+                return@withContext Result.failure(IllegalStateException(msg))
             }
             if (code !in 200..299) {
                 return@withContext Result.failure(
-                    IllegalStateException("GitHub API trả về mã lỗi HTTP $code.")
+                    IllegalStateException("Máy chủ trả về mã lỗi HTTP $code.")
                 )
             }
 
             val responseBody = conn.inputStream.bufferedReader().use { it.readText() }
-            val info = parseReleaseJson(responseBody, currentVersion)
+            val info = when (source) {
+                is UpdateSource.GitHubRepo -> parseReleaseJson(responseBody, currentVersion)
+                is UpdateSource.DirectJsonUrl -> parseCustomJson(responseBody, currentVersion, source.url)
+            }
             Result.success(info)
         } catch (e: Exception) {
             Result.failure(IllegalStateException("Không kiểm tra được cập nhật: ${e.message}"))

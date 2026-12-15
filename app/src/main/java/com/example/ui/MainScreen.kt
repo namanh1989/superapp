@@ -2,57 +2,57 @@ package com.example.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.webkit.ValueCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SystemUpdate
-import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,37 +62,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.printer.LabelPrinterViewModel
 import com.example.printer.LabelWebView
+import com.example.printer.WebBrowserUiState
 import com.example.ui.theme.AmberWarning
+import com.example.ui.theme.CyanBright
+import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldConnected
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MainScreen(viewModel: LabelPrinterViewModel) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
+
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val usbDevices by viewModel.usbDevices.collectAsStateWithLifecycle()
-    val selectedDeviceId by viewModel.selectedDeviceId.collectAsStateWithLifecycle()
+    val selectedUsbId by viewModel.selectedUsbDeviceId.collectAsStateWithLifecycle()
     val usbLog by viewModel.usbLog.collectAsStateWithLifecycle()
-    val webState by viewModel.webState.collectAsStateWithLifecycle()
+    val btDevices by viewModel.bluetoothDevices.collectAsStateWithLifecycle()
+    val isScanningBt by viewModel.isScanningBluetooth.collectAsStateWithLifecycle()
+    val btLog by viewModel.bluetoothLog.collectAsStateWithLifecycle()
+    val activeBtAddr by viewModel.activeBluetoothAddress.collectAsStateWithLifecycle()
+    val isConnectingBt by viewModel.isConnectingBluetooth.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
+    val webState by viewModel.webState.collectAsStateWithLifecycle()
 
-    var showUsbSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showQuickToolsSheet by remember { mutableStateOf(false) }
-    var showAddressEditor by remember { mutableStateOf(false) }
-    var addressDraft by remember(webState.currentUrl) { mutableStateOf(webState.currentUrl) }
-
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
 
     val webFilePickerLauncher = rememberLauncherForActivityResult(
@@ -102,247 +110,67 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
         pendingFileCallback = null
     }
 
-    val labelPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.openPreviewFromImageUri(uri)
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val granted = results.values.all { it }
+        if (granted) {
+            viewModel.bluetoothPrinterManager.refreshPairedDevices()
+            viewModel.bluetoothPrinterManager.startDiscovery()
+        } else {
+            viewModel.showMessage("Cần cấp quyền Bluetooth để tìm và kết nối máy in.")
         }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(toastMessage) {
         val msg = toastMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
+        snackbarHostState.showSnackbar(
+            message = msg,
+            duration = SnackbarDuration.Short
+        )
         viewModel.consumeMessage()
     }
 
-    val activeDevice = remember(usbDevices, selectedDeviceId) {
-        usbDevices.firstOrNull { it.deviceId == selectedDeviceId }
+    val (printerSummary, isPrinterReady) = remember(
+        settings,
+        usbDevices,
+        selectedUsbId,
+        btDevices,
+        activeBtAddr
+    ) {
+        viewModel.activePrinterSummary(settings)
     }
-    val isPrinterReady = activeDevice != null && activeDevice.hasPermission
 
-    BackHandler(enabled = showUsbSheet || showSettingsSheet || showQuickToolsSheet || previewState.showPreviewSheet || webState.canGoBack) {
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    val isKeyboardOpen = imeBottomPx > with(density) { 48.dp.toPx() }
+
+    BackHandler(enabled = showSettingsSheet || previewState.showPreviewSheet || webState.canGoBack) {
         when {
             previewState.showPreviewSheet -> viewModel.dismissPreview()
-            showUsbSheet -> showUsbSheet = false
             showSettingsSheet -> showSettingsSheet = false
-            showQuickToolsSheet -> showQuickToolsSheet = false
             webState.canGoBack -> viewModel.goBackWeb()
         }
     }
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                shadowElevation = 2.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // USB status pill
-                        val statusColor = when {
-                            isPrinterReady -> EmeraldConnected
-                            activeDevice != null -> AmberWarning
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isPrinterReady) EmeraldConnected.copy(alpha = 0.5f)
-                                    else MaterialTheme.colorScheme.outline,
-                                    shape = RoundedCornerShape(14.dp)
-                                )
-                                .clickable {
-                                    viewModel.usbPrinterManager.refreshDevices()
-                                    showUsbSheet = true
-                                }
-                                .padding(horizontal = 12.dp)
-                                .testTag("usb_status_chip"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(statusColor)
-                            )
-                            Icon(
-                                imageVector = Icons.Outlined.Usb,
-                                contentDescription = "Trạng thái máy in USB",
-                                tint = statusColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = when {
-                                        isPrinterReady -> activeDevice!!.displayName
-                                        activeDevice != null -> "Cấp quyền: ${activeDevice.displayName}"
-                                        else -> "Chưa cắm Xprinter USB"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${settings.protocol.name} · ${settings.labelPreset.title.substringBefore(" (")}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { showAddressEditor = !showAddressEditor },
-                            modifier = Modifier.testTag("url_bar_toggle")
-                        ) {
-                            Icon(Icons.Outlined.Language, contentDescription = "Đổi link web")
-                        }
-
-                        IconButton(
-                            onClick = { viewModel.reloadWeb() },
-                            modifier = Modifier.testTag("reload_button")
-                        ) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "Tải lại trang")
-                        }
-
-                        if (updateState.releaseInfo?.isNewer == true) {
-                            IconButton(
-                                onClick = { viewModel.openUpdateDialog() },
-                                modifier = Modifier.testTag("update_available_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SystemUpdate,
-                                    contentDescription = "Có bản cập nhật mới",
-                                    tint = EmeraldConnected
-                                )
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { showSettingsSheet = true },
-                            modifier = Modifier.testTag("settings_button")
-                        ) {
-                            Icon(Icons.Outlined.Settings, contentDescription = "Cài đặt máy in")
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showAddressEditor) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                                .padding(bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            IconButton(
-                                onClick = { viewModel.goBackWeb() },
-                                enabled = webState.canGoBack
-                            ) {
-                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Quay lại")
-                            }
-                            OutlinedTextField(
-                                value = addressDraft,
-                                onValueChange = { addressDraft = it },
-                                singleLine = true,
-                                placeholder = { Text("https://...") },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                keyboardActions = KeyboardActions(
-                                    onGo = {
-                                        viewModel.navigateToUrl(addressDraft)
-                                        showAddressEditor = false
-                                    }
-                                ),
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = {
-                                    viewModel.goHomeWeb()
-                                    showAddressEditor = false
-                                },
-                                modifier = Modifier.testTag("home_button")
-                            ) {
-                                Icon(Icons.Outlined.Home, contentDescription = "Trang chủ")
-                            }
-                        }
-                    }
-
-                    if (webState.isLoading) {
-                        LinearProgressIndicator(
-                            progress = { (webState.progress / 100f).coerceIn(0.05f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                        )
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                shadowElevation = 8.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { showQuickToolsSheet = true },
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("quick_tools_button")
-                    ) {
-                        Icon(Icons.Outlined.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Ảnh / Mẫu")
-                    }
-
-                    Button(
-                        onClick = { viewModel.captureCurrentWebPageAndPreview() },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .testTag("print_label_button")
-                    ) {
-                        Icon(Icons.Outlined.Print, contentDescription = null, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "In Nhãn Trực Tiếp",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface
+                )
             }
         }
     ) { innerPadding ->
@@ -350,21 +178,14 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
         ) {
-            LabelWebView(
-                initialUrl = settings.webUrl,
-                bridge = viewModel.bridge,
-                modifier = Modifier.fillMaxSize(),
-                onWebViewCreated = { viewModel.attachWebView(it) },
-                onUrlChanged = { viewModel.updateWebUrlState(it) },
-                onTitleChanged = { viewModel.updateWebTitle(it) },
-                onProgressChanged = { viewModel.updateWebProgress(it) },
-                onLoadingChanged = { viewModel.updateWebLoading(it) },
-                onNavigationStateChanged = { back, fwd -> viewModel.updateNavigationState(back, fwd) },
-                onError = { viewModel.updateWebError(it) },
-                onDataImageDownload = { bmp ->
-                    viewModel.openPreviewWithBitmap(bmp, "Ảnh tải từ web")
-                },
+            // Isolated WebView wrapper so progress/toast updates never trigger unnecessary resets
+            WebViewViewport(
+                initialUrl = remember { settings.webUrl },
+                viewModel = viewModel,
                 onFileChooserRequested = { callback ->
                     pendingFileCallback?.onReceiveValue(emptyArray())
                     pendingFileCallback = callback
@@ -372,81 +193,47 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
                 }
             )
 
-            val errorMsg = webState.errorMessage
-            if (errorMsg != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.WifiOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(52.dp)
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "Không mở được trang web",
-                            style = MaterialTheme.typography.headlineSmall
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = errorMsg,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(18.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedButton(onClick = { showQuickToolsSheet = true }) {
-                                Text("In Ảnh / Nhãn Mẫu")
-                            }
-                            Button(onClick = { viewModel.reloadWeb() }) {
-                                Text("Thử tải lại")
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+            // Smooth animated loading progress bar
+            WebLoadingProgressBar(
+                webStateFlow = viewModel.webState,
+                modifier = Modifier.align(Alignment.TopStart)
+            )
 
-    if (showUsbSheet) {
-        UsbPrinterSheet(
-            devices = usbDevices,
-            selectedDeviceId = selectedDeviceId,
-            usbLog = usbLog,
-            settings = settings,
-            onDismiss = { showUsbSheet = false },
-            onRefresh = { viewModel.usbPrinterManager.refreshDevices() },
-            onSelectOrAuthorize = { id -> viewModel.usbPrinterManager.selectDevice(id) },
-            onTestPrint = { viewModel.printTestPage() },
-            onOpenSettings = { showSettingsSheet = true }
-        )
+            // Smooth web error overlay
+            WebErrorOverlay(
+                webStateFlow = viewModel.webState,
+                onOpenSettings = { showSettingsSheet = true },
+                onReload = { viewModel.reloadWeb() }
+            )
+
+            // Only control on main screen: compact top-right Settings button with live status dot
+            FloatingSettingsButton(
+                visible = !isKeyboardOpen,
+                isPrinterReady = isPrinterReady,
+                hasUpdate = updateState.releaseInfo?.isNewer == true,
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    viewModel.usbPrinterManager.refreshDevices()
+                    viewModel.bluetoothPrinterManager.refreshPairedDevices()
+                    showSettingsSheet = true
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 10.dp, end = 10.dp)
+            )
+        }
     }
 
     if (previewState.showPreviewSheet) {
         PrintPreviewSheet(
             previewState = previewState,
             settings = settings,
-            activeDevice = activeDevice,
+            printerSummary = printerSummary,
+            isPrinterReady = isPrinterReady,
             onDismiss = { viewModel.dismissPreview() },
-            onCopiesChange = { delta -> viewModel.updatePreviewCopies(delta) },
-            onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
-            onPrintClick = { viewModel.printCurrentPreview() },
-            onConnectUsbClick = {
-                viewModel.usbPrinterManager.refreshDevices()
-                if (activeDevice != null && !activeDevice.hasPermission) {
-                    viewModel.usbPrinterManager.requestPermission(activeDevice.deviceId)
-                } else {
-                    showUsbSheet = true
-                }
+            onPrintClick = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.printCurrentPreview()
             }
         )
     }
@@ -454,24 +241,53 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
     if (showSettingsSheet) {
         PrinterSettingsSheet(
             settings = settings,
+            webState = webState,
+            printerSummary = printerSummary,
+            isPrinterReady = isPrinterReady,
+            usbDevices = usbDevices,
+            selectedUsbId = selectedUsbId,
+            usbLog = usbLog,
+            btDevices = btDevices,
+            activeBtAddr = activeBtAddr,
+            isConnectingBt = isConnectingBt,
+            isScanningBt = isScanningBt,
+            btLog = btLog,
             updateState = updateState,
             onDismiss = { showSettingsSheet = false },
-            onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
+            onWebBack = { viewModel.goBackWeb() },
+            onWebReload = { viewModel.reloadWeb() },
+            onWebHome = { viewModel.goHomeWeb() },
             onSaveAndOpenUrl = { url -> viewModel.navigateToUrl(url, saveAsDefault = true) },
-            onCheckUpdates = { repo -> viewModel.checkForUpdates(repoOverride = repo, manual = true) }
-        )
-    }
-
-    if (showQuickToolsSheet) {
-        QuickToolsSheet(
-            onDismiss = { showQuickToolsSheet = false },
-            onPickPhoto = {
-                labelPhotoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+            onUpdateSettings = { transform -> viewModel.updateSettings(transform) },
+            onRefreshUsb = { viewModel.usbPrinterManager.refreshDevices() },
+            onSelectUsb = { id -> viewModel.usbPrinterManager.selectDevice(id) },
+            onScanBluetooth = {
+                val perms = viewModel.bluetoothPrinterManager.requiredRuntimePermissions()
+                if (perms.isNotEmpty() &&
+                    (!viewModel.bluetoothPrinterManager.hasConnectPermission() ||
+                        !viewModel.bluetoothPrinterManager.hasScanPermission())
+                ) {
+                    btPermissionLauncher.launch(perms)
+                } else {
+                    viewModel.bluetoothPrinterManager.startDiscovery()
+                }
             },
-            onCreateCustomLabel = { title, subtitle, code, note ->
-                viewModel.openQuickCustomLabelPreview(title, subtitle, code, note)
+            onOpenSystemBluetooth = {
+                runCatching {
+                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                }
+            },
+            onSelectBluetooth = { dev -> viewModel.selectBluetoothPrinter(dev) },
+            onPreConnectBluetooth = { viewModel.preConnectBluetooth() },
+            onDisconnectBluetooth = { viewModel.disconnectBluetooth() },
+            onTestPrint = {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                viewModel.printTestPage()
+            },
+            onCheckUpdates = { repo -> viewModel.checkForUpdates(repoOverride = repo, manual = true) },
+            onOpenUpdateDialog = {
+                showSettingsSheet = false
+                viewModel.openUpdateDialog()
             }
         )
     }
@@ -491,5 +307,226 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun WebViewViewport(
+    initialUrl: String,
+    viewModel: LabelPrinterViewModel,
+    onFileChooserRequested: (ValueCallback<Array<Uri>>) -> Unit
+) {
+    LabelWebView(
+        initialUrl = initialUrl,
+        bridge = viewModel.bridge,
+        modifier = Modifier.fillMaxSize(),
+        onWebViewCreated = { viewModel.attachWebView(it) },
+        onUrlChanged = { viewModel.updateWebUrlState(it) },
+        onTitleChanged = { viewModel.updateWebTitle(it) },
+        onProgressChanged = { viewModel.updateWebProgress(it) },
+        onLoadingChanged = { viewModel.updateWebLoading(it) },
+        onNavigationStateChanged = { back, fwd ->
+            viewModel.updateNavigationState(back, fwd)
+        },
+        onError = { viewModel.updateWebError(it) },
+        onDataImageDownload = { bmp ->
+            viewModel.openPreviewWithBitmap(bmp)
+        },
+        onFileChooserRequested = onFileChooserRequested
+    )
+}
+
+@Composable
+private fun WebLoadingProgressBar(
+    webStateFlow: StateFlow<WebBrowserUiState>,
+    modifier: Modifier = Modifier
+) {
+    val webState by webStateFlow.collectAsStateWithLifecycle()
+    val animatedProgress by animateFloatAsState(
+        targetValue = (webState.progress / 100f).coerceIn(0.05f, 1f),
+        animationSpec = tween(durationMillis = 160),
+        label = "web_progress"
+    )
+
+    AnimatedVisibility(
+        visible = webState.isLoading,
+        enter = fadeIn(tween(120)),
+        exit = fadeOut(tween(240)),
+        modifier = modifier
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(animatedProgress)
+                .height(3.dp)
+                .background(Brush.horizontalGradient(listOf(CyanPrimary, CyanBright)))
+        )
+    }
+}
+
+@Composable
+private fun WebErrorOverlay(
+    webStateFlow: StateFlow<WebBrowserUiState>,
+    onOpenSettings: () -> Unit,
+    onReload: () -> Unit
+) {
+    val webState by webStateFlow.collectAsStateWithLifecycle()
+    val errorMsg = webState.errorMessage
+
+    AnimatedVisibility(
+        visible = errorMsg != null,
+        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(180)),
+        exit = fadeOut(tween(140))
+    ) {
+        if (errorMsg != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.96f))
+                    .padding(20.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 4.dp,
+                    modifier = Modifier
+                        .widthIn(max = 400.dp)
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline,
+                            RoundedCornerShape(22.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(58.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.errorContainer),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WifiOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Text(
+                            text = "Không tải được trang web",
+                            style = MaterialTheme.typography.headlineSmall
+                        )
+                        Text(
+                            text = errorMsg,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Cài đặt", maxLines = 1)
+                            }
+                            Button(
+                                onClick = onReload,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Text("Tải lại", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FloatingSettingsButton(
+    visible: Boolean,
+    isPrinterReady: Boolean,
+    hasUpdate: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.90f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "settings_btn_scale"
+    )
+
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)) + scaleIn(
+            initialScale = 0.82f,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+        ),
+        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.82f, animationSpec = tween(120)),
+        modifier = modifier
+    ) {
+        val dotColor = if (isPrinterReady) EmeraldConnected else AmberWarning
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.93f),
+            shadowElevation = 8.dp,
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(48.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .border(
+                    width = 1.dp,
+                    color = when {
+                        hasUpdate -> EmeraldConnected
+                        isPrinterReady -> EmeraldConnected.copy(alpha = 0.45f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                    },
+                    shape = CircleShape
+                )
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = onClick
+                )
+                .testTag("settings_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Outlined.Settings,
+                    contentDescription = "Mở cài đặt",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 7.dp, end = 7.dp)
+                ) {
+                    PulsingStatusDot(color = dotColor, isActive = isPrinterReady)
+                }
+            }
+        }
     }
 }

@@ -19,6 +19,9 @@ class PrinterSettingsRepository(private val context: Context) {
 
     private object Keys {
         val WEB_URL = stringPreferencesKey("web_url")
+        val TRANSPORT_MODE = stringPreferencesKey("transport_mode")
+        val BT_ADDRESS = stringPreferencesKey("bt_address")
+        val BT_NAME = stringPreferencesKey("bt_name")
         val PROTOCOL = stringPreferencesKey("protocol")
         val LABEL_PRESET = stringPreferencesKey("label_preset")
         val DENSITY = intPreferencesKey("density")
@@ -29,6 +32,7 @@ class PrinterSettingsRepository(private val context: Context) {
         val INVERT_TSPL = booleanPreferencesKey("invert_tspl")
         val AUTO_CUT = booleanPreferencesKey("auto_cut")
         val DEFAULT_COPIES = intPreferencesKey("default_copies")
+        val INSTANT_PRINT = booleanPreferencesKey("instant_print_no_preview")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
     }
@@ -42,6 +46,9 @@ class PrinterSettingsRepository(private val context: Context) {
             val current = fromPreferences(prefs)
             val updated = transform(current)
             prefs[Keys.WEB_URL] = updated.webUrl
+            prefs[Keys.TRANSPORT_MODE] = updated.transportMode.name
+            prefs[Keys.BT_ADDRESS] = updated.savedBluetoothAddress
+            prefs[Keys.BT_NAME] = updated.savedBluetoothName
             prefs[Keys.PROTOCOL] = updated.protocol.name
             prefs[Keys.LABEL_PRESET] = updated.labelPreset.name
             prefs[Keys.DENSITY] = updated.density
@@ -52,6 +59,7 @@ class PrinterSettingsRepository(private val context: Context) {
             prefs[Keys.INVERT_TSPL] = updated.invertTsplBits
             prefs[Keys.AUTO_CUT] = updated.autoCutEscPos
             prefs[Keys.DEFAULT_COPIES] = updated.defaultCopies
+            prefs[Keys.INSTANT_PRINT] = updated.instantPrintNoPreview
             prefs[Keys.GITHUB_REPO] = updated.githubRepo
             prefs[Keys.AUTO_CHECK_UPDATES] = updated.autoCheckUpdates
         }
@@ -60,12 +68,17 @@ class PrinterSettingsRepository(private val context: Context) {
     private fun fromPreferences(prefs: Preferences): PrinterSettings {
         return PrinterSettings(
             webUrl = prefs[Keys.WEB_URL] ?: PrinterSettings.DEFAULT_WEB_URL,
+            transportMode = prefs[Keys.TRANSPORT_MODE]?.let { name ->
+                TransportMode.entries.firstOrNull { it.name == name }
+            } ?: TransportMode.AUTO,
+            savedBluetoothAddress = prefs[Keys.BT_ADDRESS] ?: "",
+            savedBluetoothName = prefs[Keys.BT_NAME] ?: "",
             protocol = prefs[Keys.PROTOCOL]?.let { name ->
                 PrinterProtocol.entries.firstOrNull { it.name == name }
             } ?: PrinterProtocol.TSPL,
             labelPreset = prefs[Keys.LABEL_PRESET]?.let { name ->
                 LabelPreset.entries.firstOrNull { it.name == name }
-            } ?: LabelPreset.LABEL_100x150,
+            } ?: LabelPreset.LABEL_100x50,
             density = prefs[Keys.DENSITY] ?: 8,
             speed = prefs[Keys.SPEED] ?: 4,
             threshold = prefs[Keys.THRESHOLD] ?: 150,
@@ -76,6 +89,7 @@ class PrinterSettingsRepository(private val context: Context) {
             invertTsplBits = prefs[Keys.INVERT_TSPL] ?: false,
             autoCutEscPos = prefs[Keys.AUTO_CUT] ?: true,
             defaultCopies = prefs[Keys.DEFAULT_COPIES] ?: 1,
+            instantPrintNoPreview = prefs[Keys.INSTANT_PRINT] ?: false,
             githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
         )

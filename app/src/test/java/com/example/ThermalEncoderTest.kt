@@ -73,10 +73,10 @@ class ThermalEncoderTest {
 
     @Test
     fun `buildTestTsplLabel contains SIZE and PRINT commands`() {
-        val bytes = ThermalImageEncoder.buildTestTsplLabel(LabelPreset.LABEL_100x150, "Xprinter XP-420B")
+        val bytes = ThermalImageEncoder.buildTestTsplLabel(LabelPreset.LABEL_100x100, "Xprinter XP-420B")
         val cmd = bytes.toString(Charsets.US_ASCII)
-        assertTrue(cmd.contains("SIZE 100 mm,150 mm"))
-        assertTrue(cmd.contains("XPRINTER USB READY"))
+        assertTrue(cmd.contains("SIZE 100 mm,100 mm"))
+        assertTrue(cmd.contains("XPRINTER READY"))
         assertTrue(cmd.contains("PRINT 1,1"))
     }
 

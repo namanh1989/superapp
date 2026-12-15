@@ -17,7 +17,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        viewModel.usbPrinterManager.refreshDevices()
         setContent {
             InNhanUsbTheme {
                 MainScreen(viewModel = viewModel)
@@ -29,5 +28,15 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         viewModel.usbPrinterManager.refreshDevices()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        viewModel.flushWebSession()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.flushWebSession()
     }
 }
