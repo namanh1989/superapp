@@ -188,12 +188,45 @@ object GitHubUpdateChecker {
             }
 
             val code = conn.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                val msg = when (source) {
-                    is UpdateSource.GitHubRepo -> "Chưa có bản phát hành (Release) nào trên GitHub cho ${source.slug}."
-                    is UpdateSource.DirectJsonUrl -> "Không tìm thấy tệp JSON cập nhật (HTTP 404)."
+            if (code == HttpURLConnection.HTTP_NOT_FOUND && source is UpdateSource.GitHubRepo) {
+                conn.disconnect()
+                conn = null
+                val fallbackUrl = URL("https://api.github.com/repos/${source.slug}/releases?per_page=1")
+                val fallbackConn = (fallbackUrl.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "InNhanUSB-Android")
+                    setRequestProperty("Cache-Control", "no-cache")
                 }
-                return@withContext Result.failure(IllegalStateException(msg))
+                conn = fallbackConn
+                val fallbackCode = fallbackConn.responseCode
+                if (fallbackCode == HttpURLConnection.HTTP_NOT_FOUND) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Không tìm thấy repo ${source.slug} (hoặc repo đang để Private).")
+                    )
+                }
+                if (fallbackCode !in 200..299) {
+                    return@withContext Result.failure(
+                        IllegalStateException("GitHub API trả về mã lỗi HTTP $fallbackCode.")
+                    )
+                }
+                val listBody = fallbackConn.inputStream.bufferedReader().use { it.readText() }
+                val arr = org.json.JSONArray(listBody)
+                if (arr.length() == 0) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Repo ${source.slug} chưa tạo Release nào kèm file .apk trên GitHub.")
+                    )
+                }
+                val firstRelease = arr.getJSONObject(0).toString()
+                return@withContext Result.success(parseReleaseJson(firstRelease, currentVersion))
+            }
+
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return@withContext Result.failure(
+                    IllegalStateException("Không tìm thấy tệp JSON cập nhật (HTTP 404).")
+                )
             }
             if (code !in 200..299) {
                 return@withContext Result.failure(

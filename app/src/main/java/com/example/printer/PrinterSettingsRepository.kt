@@ -19,6 +19,7 @@ class PrinterSettingsRepository(private val context: Context) {
 
     private object Keys {
         val WEB_URL = stringPreferencesKey("web_url")
+        val UI_STYLE = stringPreferencesKey("ui_style")
         val TRANSPORT_MODE = stringPreferencesKey("transport_mode")
         val BT_ADDRESS = stringPreferencesKey("bt_address")
         val BT_NAME = stringPreferencesKey("bt_name")
@@ -35,10 +36,20 @@ class PrinterSettingsRepository(private val context: Context) {
         val INSTANT_PRINT = booleanPreferencesKey("instant_print_no_preview")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val SUMS_DEFAULT_APPLIED = booleanPreferencesKey("sums_default_applied_v1")
     }
 
     val settings: Flow<PrinterSettings> = context.printerDataStore.data.map { prefs ->
         fromPreferences(prefs)
+    }
+
+    suspend fun ensureDefaultSumsThemeApplied() {
+        context.printerDataStore.edit { prefs ->
+            if (prefs[Keys.SUMS_DEFAULT_APPLIED] != true) {
+                prefs[Keys.UI_STYLE] = AppUiStyle.SUMS_LABS.name
+                prefs[Keys.SUMS_DEFAULT_APPLIED] = true
+            }
+        }
     }
 
     suspend fun updateSettings(transform: (PrinterSettings) -> PrinterSettings) {
@@ -46,6 +57,8 @@ class PrinterSettingsRepository(private val context: Context) {
             val current = fromPreferences(prefs)
             val updated = transform(current)
             prefs[Keys.WEB_URL] = updated.webUrl
+            prefs[Keys.UI_STYLE] = updated.uiStyle.name
+            prefs[Keys.SUMS_DEFAULT_APPLIED] = true
             prefs[Keys.TRANSPORT_MODE] = updated.transportMode.name
             prefs[Keys.BT_ADDRESS] = updated.savedBluetoothAddress
             prefs[Keys.BT_NAME] = updated.savedBluetoothName
@@ -66,8 +79,16 @@ class PrinterSettingsRepository(private val context: Context) {
     }
 
     private fun fromPreferences(prefs: Preferences): PrinterSettings {
+        val migrated = prefs[Keys.SUMS_DEFAULT_APPLIED] == true
         return PrinterSettings(
             webUrl = prefs[Keys.WEB_URL] ?: PrinterSettings.DEFAULT_WEB_URL,
+            uiStyle = if (!migrated) {
+                AppUiStyle.SUMS_LABS
+            } else {
+                prefs[Keys.UI_STYLE]?.let { name ->
+                    AppUiStyle.entries.firstOrNull { it.name == name }
+                } ?: AppUiStyle.SUMS_LABS
+            },
             transportMode = prefs[Keys.TRANSPORT_MODE]?.let { name ->
                 TransportMode.entries.firstOrNull { it.name == name }
             } ?: TransportMode.AUTO,
@@ -80,7 +101,7 @@ class PrinterSettingsRepository(private val context: Context) {
                 LabelPreset.entries.firstOrNull { it.name == name }
             } ?: LabelPreset.LABEL_100x50,
             density = prefs[Keys.DENSITY] ?: 8,
-            speed = prefs[Keys.SPEED] ?: 4,
+            speed = prefs[Keys.SPEED] ?: 5,
             threshold = prefs[Keys.THRESHOLD] ?: 150,
             ditherMode = prefs[Keys.DITHER_MODE]?.let { name ->
                 DitherMode.entries.firstOrNull { it.name == name }
@@ -90,7 +111,7 @@ class PrinterSettingsRepository(private val context: Context) {
             autoCutEscPos = prefs[Keys.AUTO_CUT] ?: true,
             defaultCopies = prefs[Keys.DEFAULT_COPIES] ?: 1,
             instantPrintNoPreview = prefs[Keys.INSTANT_PRINT] ?: false,
-            githubRepo = prefs[Keys.GITHUB_REPO] ?: "",
+            githubRepo = prefs[Keys.GITHUB_REPO]?.ifBlank { null } ?: PrinterSettings.DEFAULT_GITHUB_REPO,
             autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true
         )
     }

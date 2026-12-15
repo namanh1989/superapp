@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SettingsEthernet
@@ -65,6 +66,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,7 +80,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import com.example.printer.AppUiStyle
 import com.example.printer.BluetoothPrinterDeviceInfo
 import com.example.printer.DitherMode
 import com.example.printer.LabelPreset
@@ -90,13 +94,14 @@ import com.example.printer.UsbPrinterDeviceInfo
 import com.example.printer.WebBrowserUiState
 import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldConnected
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrinterSettingsSheet(
     settings: PrinterSettings,
-    webState: WebBrowserUiState,
+    webStateFlow: StateFlow<WebBrowserUiState>,
     printerSummary: String,
     isPrinterReady: Boolean,
     usbDevices: List<UsbPrinterDeviceInfo>,
@@ -231,6 +236,8 @@ fun PrinterSettingsSheet(
                     when (tab) {
                         0 -> PrinterConnectionsTab(
                             settings = settings,
+                            printerSummary = printerSummary,
+                            isPrinterReady = isPrinterReady,
                             usbDevices = usbDevices,
                             selectedUsbId = selectedUsbId,
                             usbLog = usbLog,
@@ -264,7 +271,7 @@ fun PrinterSettingsSheet(
                         )
 
                         else -> SystemAndWebTab(
-                            webState = webState,
+                            webStateFlow = webStateFlow,
                             settings = settings,
                             urlField = urlField,
                             repoField = repoField,
@@ -291,6 +298,8 @@ fun PrinterSettingsSheet(
 @Composable
 private fun PrinterConnectionsTab(
     settings: PrinterSettings,
+    printerSummary: String,
+    isPrinterReady: Boolean,
     usbDevices: List<UsbPrinterDeviceInfo>,
     selectedUsbId: Int?,
     usbLog: String,
@@ -316,6 +325,19 @@ private fun PrinterConnectionsTab(
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (settings.uiStyle == AppUiStyle.SUMS_LABS) {
+            val targetNode = when {
+                printerSummary.startsWith("USB") -> "USB"
+                printerSummary.startsWith("BT") -> "BT"
+                else -> "MÁY IN"
+            }
+            PropagationFlowBar(
+                targetNodeLabel = targetNode,
+                isReady = isPrinterReady,
+                isBursting = false
+            )
+        }
+
         SettingsSectionCard(
             title = "Phương thức kết nối",
             icon = Icons.Outlined.SettingsEthernet
@@ -508,21 +530,71 @@ private fun PaperAndQualityTab(
                 }
             }
 
-            // Strictly 3 web paper sizes: 100x50mm, 100x80mm, 100x100mm
+            // Strictly 3 web paper sizes: 100x50mm, 100x80mm, 100x100mm with proportional mini icons
             val presets = LabelPreset.entries
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                presets.forEachIndexed { idx, preset ->
-                    SegmentedButton(
-                        selected = settings.labelPreset == preset,
-                        onClick = { onUpdateSettings { it.copy(labelPreset = preset) } },
-                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = presets.size),
-                        label = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                presets.forEach { preset ->
+                    val selected = settings.labelPreset == preset
+                    val ratioHeight = when (preset) {
+                        LabelPreset.LABEL_100x50 -> 15.dp
+                        LabelPreset.LABEL_100x80 -> 23.dp
+                        LabelPreset.LABEL_100x100 -> 28.dp
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outline,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onUpdateSettings { it.copy(labelPreset = preset) } }
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp, horizontal = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier.height(30.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(28.dp)
+                                        .height(ratioHeight)
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(
+                                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                                            else MaterialTheme.colorScheme.surfaceVariant
+                                        )
+                                        .border(
+                                            width = 1.2.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            shape = RoundedCornerShape(3.dp)
+                                        )
+                                )
+                            }
                             Text(
-                                preset.title.replace(" ", ""),
+                                text = preset.title.replace(" ", ""),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
                         }
-                    )
+                    }
                 }
             }
         }
@@ -555,26 +627,25 @@ private fun PaperAndQualityTab(
 
             LabeledSlider(
                 label = "Tương phản",
-                valueText = "${settings.threshold}",
-                value = settings.threshold.toFloat(),
+                value = settings.threshold,
                 valueRange = 80f..220f,
-                onValueChange = { v -> onUpdateSettings { it.copy(threshold = v.roundToInt()) } }
+                onValueCommit = { v -> onUpdateSettings { it.copy(threshold = v) } }
             )
 
             if (settings.protocol == PrinterProtocol.TSPL) {
                 LabeledSlider(
                     label = "Độ đậm nhiệt",
-                    valueText = "${settings.density}/15",
-                    value = settings.density.toFloat(),
+                    value = settings.density,
                     valueRange = 1f..15f,
-                    onValueChange = { v -> onUpdateSettings { it.copy(density = v.roundToInt()) } }
+                    valueFormatter = { "$it/15" },
+                    onValueCommit = { v -> onUpdateSettings { it.copy(density = v) } }
                 )
                 LabeledSlider(
                     label = "Tốc độ kéo giấy",
-                    valueText = "${settings.speed}/6",
-                    value = settings.speed.toFloat(),
+                    value = settings.speed,
                     valueRange = 1f..6f,
-                    onValueChange = { v -> onUpdateSettings { it.copy(speed = v.roundToInt()) } }
+                    valueFormatter = { "$it/6" },
+                    onValueCommit = { v -> onUpdateSettings { it.copy(speed = v) } }
                 )
                 SettingSwitchRow(
                     title = "Đảo bit màu đen/trắng",
@@ -594,7 +665,7 @@ private fun PaperAndQualityTab(
 
 @Composable
 private fun SystemAndWebTab(
-    webState: WebBrowserUiState,
+    webStateFlow: StateFlow<WebBrowserUiState>,
     settings: PrinterSettings,
     urlField: String,
     repoField: String,
@@ -611,12 +682,60 @@ private fun SystemAndWebTab(
     onCheckUpdates: (String) -> Unit,
     onOpenUpdateDialog: () -> Unit
 ) {
+    val webState by webStateFlow.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        SettingsSectionCard(
+            title = "Phong cách & Xem trước mẫu",
+            subtitle = settings.uiStyle.subtitle,
+            icon = Icons.Outlined.Palette
+        ) {
+            val styles = AppUiStyle.entries
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                styles.forEach { style ->
+                    val selected = settings.uiStyle == style
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outline,
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onUpdateSettings { it.copy(uiStyle = style) } }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = style.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+            LiveStylePreviewCard(
+                previewStyle = settings.uiStyle,
+                preset = settings.labelPreset
+            )
+        }
+
         SettingsSectionCard(
             title = "Điều hướng trang web",
             icon = Icons.Outlined.Language
@@ -720,21 +839,7 @@ private fun SystemAndWebTab(
                 )
             }
 
-            if (updateState.releaseInfo?.isNewer == true) {
-                Button(
-                    onClick = onOpenUpdateDialog,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Tải bản mới ${updateState.releaseInfo.tagName}")
-                }
-            }
-
-            OutlinedButton(
+            Button(
                 onClick = { onCheckUpdates(repoField) },
                 enabled = !updateState.isChecking,
                 shape = RoundedCornerShape(12.dp),
@@ -744,13 +849,33 @@ private fun SystemAndWebTab(
                     .testTag("check_github_updates_button")
             ) {
                 if (updateState.isChecking) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                     Spacer(Modifier.width(8.dp))
-                    Text("Đang kiểm tra...")
+                    Text("Đang kiểm tra & cập nhật...")
                 } else {
                     Icon(Icons.Outlined.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Kiểm tra cập nhật")
+                    Text(
+                        if (updateState.releaseInfo?.isNewer == true) {
+                            "Cập nhật ngay (${updateState.releaseInfo.tagName})"
+                        } else {
+                            "Cập nhật"
+                        }
+                    )
+                }
+            }
+
+            val existingInfo = updateState.releaseInfo
+            if (existingInfo != null && !existingInfo.isNewer && (existingInfo.apkDownloadUrl ?: existingInfo.htmlUrl).isNotBlank()) {
+                TextButton(
+                    onClick = onOpenUpdateDialog,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Tải lại bản ${existingInfo.tagName} thủ công")
                 }
             }
         }
@@ -760,11 +885,14 @@ private fun SystemAndWebTab(
 @Composable
 private fun LabeledSlider(
     label: String,
-    valueText: String,
-    value: Float,
+    value: Int,
     valueRange: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
+    valueFormatter: (Int) -> String = { "$it" },
+    onValueCommit: (Int) -> Unit
 ) {
+    var localFloat by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    val displayInt = localFloat.roundToInt()
+
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -777,7 +905,7 @@ private fun LabeledSlider(
                 color = MaterialTheme.colorScheme.surface
             ) {
                 Text(
-                    text = valueText,
+                    text = valueFormatter(displayInt),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -785,8 +913,14 @@ private fun LabeledSlider(
             }
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
+            value = localFloat,
+            onValueChange = { localFloat = it },
+            onValueChangeFinished = {
+                val committed = localFloat.roundToInt()
+                if (committed != value) {
+                    onValueCommit(committed)
+                }
+            },
             valueRange = valueRange
         )
     }

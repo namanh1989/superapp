@@ -107,6 +107,7 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
             }
         }
         viewModelScope.launch {
+            settingsRepo.ensureDefaultSumsThemeApplied()
             val saved = settingsRepo.settings.first()
             if (saved.savedBluetoothAddress.isNotBlank() &&
                 saved.transportMode != TransportMode.USB &&
@@ -131,7 +132,16 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
     }
 
     fun flushWebSession() {
-        runCatching { CookieManager.getInstance().flush() }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
+    }
+
+    fun refreshPrintersAsync() {
+        viewModelScope.launch(Dispatchers.IO) {
+            usbPrinterManager.refreshDevices()
+            bluetoothPrinterManager.refreshPairedDevices()
+        }
     }
 
     fun attachWebView(webView: WebView) {
@@ -519,7 +529,7 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
                     val statusMsg = if (info.isNewer) {
                         "Đã có bản mới ${info.tagName} (hiện tại: v${BuildConfig.VERSION_NAME})"
                     } else {
-                        "Bạn đang dùng bản mới nhất (v${BuildConfig.VERSION_NAME})"
+                        "Đang dùng bản mới nhất v${BuildConfig.VERSION_NAME} (trên mạng: ${info.tagName})"
                     }
                     _updateState.update {
                         it.copy(
@@ -535,6 +545,82 @@ class LabelPrinterViewModel(application: Application) : AndroidViewModel(applica
                         it.copy(
                             isChecking = false,
                             statusMessage = if (manual) err.message else null
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun checkAndLaunchUpdate(
+        repoOverride: String?,
+        onLaunchDownloadUrl: (String) -> Unit
+    ) {
+        val rawInput = (repoOverride ?: settings.value.githubRepo)
+            .trim()
+            .ifBlank { PrinterSettings.DEFAULT_GITHUB_REPO }
+        val source = GitHubUpdateChecker.resolveUpdateSource(rawInput)
+        if (source == null) {
+            _updateState.update {
+                it.copy(statusMessage = "Hãy nhập GitHub (owner/repo) hoặc link .json vào ô phía trên.")
+            }
+            return
+        }
+
+        val normalized = when (source) {
+            is GitHubUpdateChecker.UpdateSource.GitHubRepo -> source.slug
+            is GitHubUpdateChecker.UpdateSource.DirectJsonUrl -> source.url
+        }
+        val sameSource = normalized == settings.value.githubRepo
+        if (!sameSource) {
+            updateSettings { it.copy(githubRepo = normalized) }
+        }
+
+        val existing = _updateState.value.releaseInfo
+        if (sameSource && existing != null && existing.isNewer) {
+            val targetUrl = (existing.apkDownloadUrl ?: existing.htmlUrl).trim()
+            if (targetUrl.isNotBlank()) {
+                onLaunchDownloadUrl(targetUrl)
+                return
+            }
+        }
+
+        viewModelScope.launch {
+            _updateState.update {
+                it.copy(
+                    isChecking = true,
+                    statusMessage = "Đang kiểm tra và tải bản cập nhật..."
+                )
+            }
+            val result = GitHubUpdateChecker.checkLatestRelease(
+                repoInput = normalized,
+                currentVersion = BuildConfig.VERSION_NAME
+            )
+            result.fold(
+                onSuccess = { info ->
+                    val targetUrl = (info.apkDownloadUrl ?: info.htmlUrl).trim()
+                    val statusMsg = if (info.isNewer) {
+                        "Đang mở tải bản mới ${info.tagName}..."
+                    } else {
+                        "Đang dùng bản mới nhất v${BuildConfig.VERSION_NAME} (trên mạng: ${info.tagName})"
+                    }
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            releaseInfo = info,
+                            showUpdateDialog = false,
+                            statusMessage = statusMsg
+                        )
+                    }
+                    if (info.isNewer && targetUrl.isNotBlank()) {
+                        onLaunchDownloadUrl(targetUrl)
+                    }
+                },
+                onFailure = { err ->
+                    _updateState.update {
+                        it.copy(
+                            isChecking = false,
+                            statusMessage = err.message
                         )
                     }
                 }

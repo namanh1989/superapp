@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.printer.AppUiStyle
 import com.example.printer.GitHubReleaseInfo
 import com.example.printer.PrintPreviewUiState
 import com.example.printer.PrinterSettings
@@ -66,6 +66,11 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyanDeep
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldConnected
+import com.example.ui.theme.ExpressOrange
+import com.example.ui.theme.ExpressOrangeDeep
+import com.example.ui.theme.LocalAppUiStyle
+import com.example.ui.theme.SumsElectricCyan
+import com.example.ui.theme.SumsIndigo
 
 /**
  * Minimal 1-button print confirmation popup triggered when printing from the web app.
@@ -80,7 +85,19 @@ fun PrintPreviewSheet(
     onDismiss: () -> Unit,
     onPrintClick: () -> Unit
 ) {
+    val uiStyle = LocalAppUiStyle.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val buttonRadius = if (uiStyle == AppUiStyle.MONO) 10.dp else 16.dp
+    val buttonBrush = when (uiStyle) {
+        AppUiStyle.SUMS_LABS -> Brush.horizontalGradient(listOf(SumsElectricCyan, SumsIndigo))
+        AppUiStyle.EXPRESS -> Brush.horizontalGradient(listOf(ExpressOrange, ExpressOrangeDeep))
+        AppUiStyle.GLASS -> Brush.horizontalGradient(listOf(CyanPrimary, CyanDeep))
+        AppUiStyle.MONO -> Brush.horizontalGradient(
+            listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary)
+        )
+    }
+    val buttonContentColor = if (uiStyle == AppUiStyle.SUMS_LABS) Color.White else MaterialTheme.colorScheme.onPrimary
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -149,7 +166,20 @@ fun PrintPreviewSheet(
                     }
                 }
 
-                ThermalPreviewStage {
+                if (uiStyle == AppUiStyle.SUMS_LABS) {
+                    val targetNode = when {
+                        printerSummary.startsWith("USB") -> "USB"
+                        printerSummary.startsWith("BT") -> "BT"
+                        else -> "MÁY IN"
+                    }
+                    PropagationFlowBar(
+                        targetNodeLabel = targetNode,
+                        isReady = isPrinterReady,
+                        isBursting = previewState.isPrinting
+                    )
+                }
+
+                ThermalPreviewStage(isPrinting = previewState.isPrinting) {
                     AnimatedContent(
                         targetState = previewState.monochromePreview,
                         transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
@@ -184,10 +214,10 @@ fun PrintPreviewSheet(
                 Button(
                     onClick = onPrintClick,
                     enabled = !previewState.isPrinting && previewState.monochromePreview != null,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(buttonRadius),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.Transparent,
-                        contentColor = Color.White,
+                        contentColor = buttonContentColor,
                         disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
                         disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     ),
@@ -195,10 +225,10 @@ fun PrintPreviewSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(buttonRadius))
                         .then(
                             if (!previewState.isPrinting && previewState.monochromePreview != null) {
-                                Modifier.background(Brush.horizontalGradient(listOf(CyanPrimary, CyanDeep)))
+                                Modifier.background(buttonBrush)
                             } else {
                                 Modifier
                             }

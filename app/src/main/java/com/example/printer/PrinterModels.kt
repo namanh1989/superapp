@@ -16,6 +16,13 @@ enum class DitherMode(val label: String) {
     FLOYD_STEINBERG("Mịn (Ảnh / Logo)")
 }
 
+enum class AppUiStyle(val title: String, val subtitle: String) {
+    SUMS_LABS("Sums", "Nền tối & luồng node phát sáng"),
+    EXPRESS("Express", "Than tối & cam năng động"),
+    GLASS("Glass", "Kính mờ thoáng nhẹ"),
+    MONO("Mono", "Giấy trắng tối giản")
+}
+
 enum class LabelPreset(
     val title: String,
     val widthMm: Int,
@@ -32,6 +39,7 @@ enum class LabelPreset(
 
 data class PrinterSettings(
     val webUrl: String = DEFAULT_WEB_URL,
+    val uiStyle: AppUiStyle = AppUiStyle.SUMS_LABS,
     val transportMode: TransportMode = TransportMode.AUTO,
     val savedBluetoothAddress: String = "",
     val savedBluetoothName: String = "",
@@ -46,11 +54,12 @@ data class PrinterSettings(
     val autoCutEscPos: Boolean = true,
     val defaultCopies: Int = 1,
     val instantPrintNoPreview: Boolean = false,
-    val githubRepo: String = "",
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
     val autoCheckUpdates: Boolean = true
 ) {
     companion object {
         const val DEFAULT_WEB_URL = "https://superapp-ten-iota.vercel.app/"
+        const val DEFAULT_GITHUB_REPO = "namanh1989/superapp"
     }
 }
 

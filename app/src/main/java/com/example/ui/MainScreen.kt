@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -71,6 +73,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.printer.AppUiStyle
 import com.example.printer.LabelPrinterViewModel
 import com.example.printer.LabelWebView
 import com.example.printer.WebBrowserUiState
@@ -78,27 +81,25 @@ import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.CyanBright
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.EmeraldConnected
+import com.example.ui.theme.ExpressOrange
+import com.example.ui.theme.ExpressOrangeBright
+import com.example.ui.theme.LocalAppUiStyle
+import com.example.ui.theme.SumsElectricCyan
+import com.example.ui.theme.SumsIndigo
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun MainScreen(viewModel: LabelPrinterViewModel) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val usbDevices by viewModel.usbDevices.collectAsStateWithLifecycle()
     val selectedUsbId by viewModel.selectedUsbDeviceId.collectAsStateWithLifecycle()
-    val usbLog by viewModel.usbLog.collectAsStateWithLifecycle()
     val btDevices by viewModel.bluetoothDevices.collectAsStateWithLifecycle()
-    val isScanningBt by viewModel.isScanningBluetooth.collectAsStateWithLifecycle()
-    val btLog by viewModel.bluetoothLog.collectAsStateWithLifecycle()
     val activeBtAddr by viewModel.activeBluetoothAddress.collectAsStateWithLifecycle()
-    val isConnectingBt by viewModel.isConnectingBluetooth.collectAsStateWithLifecycle()
     val previewState by viewModel.previewState.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
-    val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
-    val webState by viewModel.webState.collectAsStateWithLifecycle()
 
     var showSettingsSheet by remember { mutableStateOf(false) }
     var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
@@ -123,14 +124,11 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(toastMessage) {
-        val msg = toastMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(
-            message = msg,
-            duration = SnackbarDuration.Short
-        )
-        viewModel.consumeMessage()
-    }
+    SnackbarObserver(
+        toastMessageFlow = viewModel.toastMessage,
+        snackbarHostState = snackbarHostState,
+        onConsumed = { viewModel.consumeMessage() }
+    )
 
     val (printerSummary, isPrinterReady) = remember(
         settings,
@@ -142,16 +140,14 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
         viewModel.activePrinterSummary(settings)
     }
 
-    val imeBottomPx = WindowInsets.ime.getBottom(density)
-    val isKeyboardOpen = imeBottomPx > with(density) { 48.dp.toPx() }
-
-    BackHandler(enabled = showSettingsSheet || previewState.showPreviewSheet || webState.canGoBack) {
-        when {
-            previewState.showPreviewSheet -> viewModel.dismissPreview()
-            showSettingsSheet -> showSettingsSheet = false
-            webState.canGoBack -> viewModel.goBackWeb()
-        }
-    }
+    WebBackHandler(
+        webStateFlow = viewModel.webState,
+        showSettingsSheet = showSettingsSheet,
+        showPreviewSheet = previewState.showPreviewSheet,
+        onDismissPreview = { viewModel.dismissPreview() },
+        onDismissSettings = { showSettingsSheet = false },
+        onWebBack = { viewModel.goBackWeb() }
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -207,14 +203,12 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
             )
 
             // Only control on main screen: compact top-right Settings button with live status dot
-            FloatingSettingsButton(
-                visible = !isKeyboardOpen,
+            FloatingSettingsOverlay(
                 isPrinterReady = isPrinterReady,
                 hasUpdate = updateState.releaseInfo?.isNewer == true,
                 onClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    viewModel.usbPrinterManager.refreshDevices()
-                    viewModel.bluetoothPrinterManager.refreshPairedDevices()
+                    viewModel.refreshPrintersAsync()
                     showSettingsSheet = true
                 },
                 modifier = Modifier
@@ -239,9 +233,14 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
     }
 
     if (showSettingsSheet) {
+        val usbLog by viewModel.usbLog.collectAsStateWithLifecycle()
+        val isScanningBt by viewModel.isScanningBluetooth.collectAsStateWithLifecycle()
+        val btLog by viewModel.bluetoothLog.collectAsStateWithLifecycle()
+        val isConnectingBt by viewModel.isConnectingBluetooth.collectAsStateWithLifecycle()
+
         PrinterSettingsSheet(
             settings = settings,
-            webState = webState,
+            webStateFlow = viewModel.webState,
             printerSummary = printerSummary,
             isPrinterReady = isPrinterReady,
             usbDevices = usbDevices,
@@ -284,10 +283,31 @@ fun MainScreen(viewModel: LabelPrinterViewModel) {
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 viewModel.printTestPage()
             },
-            onCheckUpdates = { repo -> viewModel.checkForUpdates(repoOverride = repo, manual = true) },
+            onCheckUpdates = { repo ->
+                viewModel.checkAndLaunchUpdate(repoOverride = repo) { url ->
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        context.startActivity(intent)
+                    }.onFailure {
+                        viewModel.showMessage("Không mở được trình duyệt tải bản cập nhật.")
+                    }
+                }
+            },
             onOpenUpdateDialog = {
-                showSettingsSheet = false
-                viewModel.openUpdateDialog()
+                val info = updateState.releaseInfo
+                val targetUrl = (info?.apkDownloadUrl ?: info?.htmlUrl).orEmpty().trim()
+                if (targetUrl.isNotBlank()) {
+                    showSettingsSheet = false
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                        context.startActivity(intent)
+                    }.onFailure {
+                        viewModel.showMessage("Không mở được trình duyệt tải bản cập nhật.")
+                    }
+                } else {
+                    showSettingsSheet = false
+                    viewModel.openUpdateDialog()
+                }
             }
         )
     }
@@ -332,7 +352,66 @@ private fun WebViewViewport(
         onDataImageDownload = { bmp ->
             viewModel.openPreviewWithBitmap(bmp)
         },
-        onFileChooserRequested = onFileChooserRequested
+        onFileChooserRequested = onFileChooserRequested,
+        onFlushCookies = { viewModel.flushWebSession() }
+    )
+}
+
+@Composable
+private fun SnackbarObserver(
+    toastMessageFlow: StateFlow<String?>,
+    snackbarHostState: SnackbarHostState,
+    onConsumed: () -> Unit
+) {
+    val toastMessage by toastMessageFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(toastMessage) {
+        val msg = toastMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(
+            message = msg,
+            duration = SnackbarDuration.Short
+        )
+        onConsumed()
+    }
+}
+
+@Composable
+private fun WebBackHandler(
+    webStateFlow: StateFlow<WebBrowserUiState>,
+    showSettingsSheet: Boolean,
+    showPreviewSheet: Boolean,
+    onDismissPreview: () -> Unit,
+    onDismissSettings: () -> Unit,
+    onWebBack: () -> Unit
+) {
+    val webState by webStateFlow.collectAsStateWithLifecycle()
+    BackHandler(enabled = showSettingsSheet || showPreviewSheet || webState.canGoBack) {
+        when {
+            showPreviewSheet -> onDismissPreview()
+            showSettingsSheet -> onDismissSettings()
+            webState.canGoBack -> onWebBack()
+        }
+    }
+}
+
+@Composable
+private fun FloatingSettingsOverlay(
+    isPrinterReady: Boolean,
+    hasUpdate: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val thresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
+    val isKeyboardOpen by remember(imeInsets, density, thresholdPx) {
+        derivedStateOf { imeInsets.getBottom(density) > thresholdPx }
+    }
+    FloatingSettingsButton(
+        visible = !isKeyboardOpen,
+        isPrinterReady = isPrinterReady,
+        hasUpdate = hasUpdate,
+        onClick = onClick,
+        modifier = modifier
     )
 }
 
@@ -342,11 +421,22 @@ private fun WebLoadingProgressBar(
     modifier: Modifier = Modifier
 ) {
     val webState by webStateFlow.collectAsStateWithLifecycle()
-    val animatedProgress by animateFloatAsState(
+    val progressState = animateFloatAsState(
         targetValue = (webState.progress / 100f).coerceIn(0.05f, 1f),
         animationSpec = tween(durationMillis = 160),
         label = "web_progress"
     )
+
+    val uiStyle = LocalAppUiStyle.current
+    val monoPrimary = MaterialTheme.colorScheme.primary
+    val progressBrush = remember(uiStyle, monoPrimary) {
+        when (uiStyle) {
+            AppUiStyle.SUMS_LABS -> Brush.horizontalGradient(listOf(SumsElectricCyan, SumsIndigo))
+            AppUiStyle.EXPRESS -> Brush.horizontalGradient(listOf(ExpressOrange, ExpressOrangeBright))
+            AppUiStyle.GLASS -> Brush.horizontalGradient(listOf(CyanPrimary, CyanBright))
+            AppUiStyle.MONO -> Brush.horizontalGradient(listOf(monoPrimary, monoPrimary))
+        }
+    }
 
     AnimatedVisibility(
         visible = webState.isLoading,
@@ -356,9 +446,13 @@ private fun WebLoadingProgressBar(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(animatedProgress)
+                .fillMaxWidth()
                 .height(3.dp)
-                .background(Brush.horizontalGradient(listOf(CyanPrimary, CyanBright)))
+                .graphicsLayer {
+                    scaleX = progressState.value
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
+                .background(progressBrush)
         )
     }
 }
@@ -482,12 +576,14 @@ private fun FloatingSettingsButton(
         exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.82f, animationSpec = tween(120)),
         modifier = modifier
     ) {
+        val uiStyle = LocalAppUiStyle.current
         val dotColor = if (isPrinterReady) EmeraldConnected else AmberWarning
+        val buttonShape = if (uiStyle == AppUiStyle.MONO) RoundedCornerShape(12.dp) else CircleShape
         Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.93f),
-            shadowElevation = 8.dp,
-            tonalElevation = 4.dp,
+            shape = buttonShape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = if (uiStyle == AppUiStyle.GLASS) 0.85f else 0.94f),
+            shadowElevation = if (uiStyle == AppUiStyle.MONO) 2.dp else 8.dp,
+            tonalElevation = if (uiStyle == AppUiStyle.MONO) 0.dp else 4.dp,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .size(48.dp)
@@ -499,12 +595,12 @@ private fun FloatingSettingsButton(
                     width = 1.dp,
                     color = when {
                         hasUpdate -> EmeraldConnected
-                        isPrinterReady -> EmeraldConnected.copy(alpha = 0.45f)
-                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                        isPrinterReady -> EmeraldConnected.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
                     },
-                    shape = CircleShape
+                    shape = buttonShape
                 )
-                .clip(CircleShape)
+                .clip(buttonShape)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(),

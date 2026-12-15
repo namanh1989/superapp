@@ -35,7 +35,8 @@ fun LabelWebView(
     onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit,
     onError: (String?) -> Unit,
     onDataImageDownload: (Bitmap) -> Unit,
-    onFileChooserRequested: (ValueCallback<Array<Uri>>) -> Unit
+    onFileChooserRequested: (ValueCallback<Array<Uri>>) -> Unit,
+    onFlushCookies: () -> Unit = {}
 ) {
     AndroidView(
         modifier = modifier,
@@ -98,7 +99,7 @@ fun LabelWebView(
                         onLoadingChanged(false)
                         if (url != null) onUrlChanged(url)
                         onNavigationStateChanged(view.canGoBack(), view.canGoForward())
-                        runCatching { CookieManager.getInstance().flush() }
+                        onFlushCookies()
                         view.evaluateJavascript(WebPrintBridge.INJECT_SCRIPT, null)
                     }
 
